@@ -171,7 +171,7 @@ python train.py --name=distill-360m <recipe flags without sampled_k> --data_dir=
 ```
 
 The original arXiv/PubMed pipeline (EDA notebook, preprocessing, tokenizer, data loader and training loop) is on the
-`main` branch and in git history.
+`simon` branch.
 
 ## Roadmap
 
