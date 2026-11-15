@@ -78,6 +78,12 @@ Full configs and metrics for every run are in `results.jsonl`.
 | 17c | 17b with LR 7e-4 | 1.1983 | 1.2269 | 1.1317 | 101.0M | 89M | 24.7k |
 | 17d | 17b with LR 1.4e-3 | 1.1904 | 1.2191 | 1.1236 | 101.0M | 89M | 24.6k |
 | 19a | 15a with BatchedMuon (same update, same-shape matrices orthogonalized together) | 1.1732 | 1.2031 | 1.1035 | 48.2M | 158M | 58.4k |
+| 20a | 19a, training mix ClimbMix 70 / FineMath 30 (score still on FineWeb-Edu / FineMath val) | 1.2140 | 1.2634 | 1.0989 | 48.2M | 166M | 61.4k |
+| 20a-seed2 | 20a, seed 1338 | 1.2197 | 1.2690 | 1.1048 | 48.2M | 154M | 56.9k |
+| 20b | 19a, training mix FineWeb-Edu 50 / Cosmopedia v2 20 / FineMath 30 | 1.1805 | 1.2139 | 1.1026 | 48.2M | 167M | 61.8k |
+| 20c | 19a, training mix FineWeb-Edu 60 / FineMath 25 / python-edu 15 | 1.1828 | 1.2148 | 1.1083 | 48.2M | 166M | 61.5k |
+| 21a | 19a with a linear RNN in every layer (`mixer=recurrent`), 158M tokens (67 min) | 1.2022 | 1.2240 | 1.1514 | 51.5M | 158M | 39.3k |
+| 21b | 21a with attention kept in layers 5 and 11, 158M tokens (66 min) | 1.1864 | 1.2139 | 1.1221 | 51.0M | 158M | 39.8k |
 
 ## Long Run
 
@@ -539,6 +545,39 @@ then 55.00 / 53.50 / 54.75%.
 
 ## Notes
 
+- **20a-c (data comparison):** each run is scored on the same FineWeb-Edu / FineMath val text as before, which favors
+  mixes that train on FineWeb-Edu, so benchmarks decide. Val BPB on the candidates' own val sets, and benchmarks:
+
+  | | ClimbMix | Cosmopedia | python-edu | HellaSwag | PIQA | ARC-Easy | ARC-Challenge | Mean |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|
+  | 19a | 1.1857 | 1.0463 | 1.5167 | 26.95 | 56.75 | 41.62 | 18.60 | 35.98 |
+  | 20a ClimbMix | 1.1300 | 0.9562 | 1.4104 | 26.94 | 61.10 | 43.06 | 18.60 | 37.42 |
+  | 20a seed 1338 | 1.1361 | 0.9645 | 1.4132 | 27.24 | 59.47 | 44.57 | 18.86 | 37.53 |
+  | 20b Cosmopedia | 1.1775 | 0.8163 | 1.4120 | 26.98 | 59.30 | 41.04 | 16.89 | 36.05 |
+  | 20c python-edu | 1.1949 | 1.0536 | 0.9291 | 26.76 | 57.34 | 41.54 | 18.94 | 36.14 |
+
+  ClimbMix's gain holds on a second seed: about +1.5 points of benchmark mean (PIQA +2.7 to +4.4, ARC-Easy +1.4 to
+  +3.0, standard errors about 1.1 and 1.0), and better BPB on every val set except FineWeb-Edu's. Python files take
+  python-edu BPB from 1.52 to 0.93 for 0.01 of the score, so code is cheap to add. Cosmopedia helps only its own val
+  set. Our tokenizer was trained without code: 2.99 bytes per token on python-edu vs 4.42 on FineWeb-Edu.
+- **21a-b (recurrent):** model.py's `mixer=recurrent` is a Mamba-2-style linear RNN (per-head data-dependent decay,
+  short causal convolution, gated and normalized output) computed in 64-token chunks in plain PyTorch. Without a tuned
+  kernel it trains at about 40k tok/s instead of 58k, so these runs train for 19a's 158M tokens (`token_budget_M`,
+  with the schedules following tokens) rather than 45 minutes. At equal tokens the RNN is 0.029 behind 19a and the
+  hybrid 0.013 behind; Python, which copies names and structure from earlier in the file, shows the biggest gap
+  (1.64 and 1.58 vs 1.52). Benchmarks are within noise of 19a: 35.85 and 35.86 vs 35.98.
+
+  Recall check: reading SFT at 512 context on each (the 46k of 92.6k reading conversations that fit, 347 steps at
+  SFT defaults), then the SQuAD reading check on the 1,417 of the first 3,000 validation items that fit: the question's
+  paragraph is among 3 search results read before the answer.
+
+  | | 19a (attention) | 21a (recurrent) | 21b (hybrid, 2 of 12 attention) |
+  |---|---:|---:|---:|
+  | SQuAD answer correct | 15.8% | 8.1% | 11.6% |
+  | Chat val loss after the SFT | 2.441 | 2.561 | 2.500 |
+
+  The recall gap is there at this scale: the RNN finds the answer in a passage half as often as attention, and two
+  attention layers recover about half the gap. That's the setting for the reread tool (RESEARCH.md).
 - **19a:** BatchedMuon computes torch.optim.Muon's update but runs Newton-Schulz on same-shape matrices as one
   batched matmul: 99.6 ms per step instead of 173.5 ms on 16×704's matrices, and as close to an fp64 reference as
   torch's version (1.06-1.09% relative difference vs 1.09-1.36%, both bf16 rounding). At 12×512 it gives 58.4k tok/s
