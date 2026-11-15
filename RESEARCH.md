@@ -33,6 +33,13 @@ question of their own):
    the question, and generates left to right. Needs a matching pretraining objective (random prefix/continuation
    splits), so it comes after 3.
 
+**Vision (later, on model 3's base):** a small VLM by the LLaVA recipe. A frozen pretrained encoder (SigLIP-B, about
+90M parameters) with its image features computed once and pooled to about 64 tokens per image, a projector trained on
+captions, then visual instruction SFT of projector and LM. Training an encoder from scratch is out of reach on one GPU;
+SmolVLM-256M (a 93M encoder with a 135M LM) shows the size can caption and answer simple visual questions. Expect weak
+OCR and counting. About 6-8 GPU-hours and 30-50 GB of images (ask before downloading). Evals: VQAv2, ScienceQA-IMG,
+ChartQA. The borrowed encoder must be stated plainly, as TinyGSM's generated data is.
+
 **Low priority:**
 - **Linear attention and SSMs:** attention itself is only about 10% of forward FLOPs at 512 context, and lookup precision matters for the search idea. Worth another look if contexts grow well beyond 512, likely as a hybrid.
 - **Test-time looping:** looped layers lost in pretraining (07d, 07e). Could still be tested for RL, where more thinking per token might help.
