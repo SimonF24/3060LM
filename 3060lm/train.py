@@ -28,6 +28,9 @@ ROOT = Path(__file__).parent.parent
 class Config:
     name: str = "debug"
     time_budget_min: float = 45.0  # training wall-clock budget, excludes evaluation
+    # If > 0, train for this many tokens instead, with the schedules following tokens rather than time: compares
+    # architectures at equal data when one is slower for reasons that don't matter (an unoptimized kernel)
+    token_budget_M: float = 0.0
     data_dir: str = str(ROOT / "data/tokenized")
     mix: dict = field(default_factory=lambda: {"fineweb-edu": 0.7, "finemath": 0.3})
     vocab_size: int = 32_768
@@ -349,16 +352,18 @@ def main():
     # Touched every 30 seconds while training, so a watchdog can tell a hung run from a slow one
     heartbeat, last_beat = run_dir / "heartbeat", 0.0
     torch.cuda.synchronize()
-    while train_time < budget_s:
+    def budget_used() -> float:
+        return tokens / (cfg.token_budget_M * 1e6) if cfg.token_budget_M > 0 else train_time / budget_s
+    while budget_used() < 1:
         t0 = time.perf_counter()
-        lr_scale = lr_schedule(step, train_time / budget_s, cfg)
+        lr_scale = lr_schedule(step, budget_used(), cfg)
         for optimizer, base_lr in optimizers:
             for group in optimizer.param_groups:
                 group["lr"] = base_lr * lr_scale
                 if cfg.muon_momentum_start > 0 and "momentum" in group:
                     frac = min(step / 300, 1)
                     group["momentum"] = cfg.muon_momentum_start + (cfg.muon_momentum - cfg.muon_momentum_start) * frac
-        progress = train_time / budget_s
+        progress = budget_used()
         grad_accum = stage_value(cfg.accum_schedule, progress, cfg.grad_accum)
         seq_len = stage_value(cfg.seq_schedule, progress, cfg.seq_len)
         if cfg.mix_schedule:
@@ -393,7 +398,7 @@ def main():
             model_cfg.tie_embeddings = False  # so the saved checkpoint loads with a separate head
             optimizers[0][0].add_param_group({"params": [head]})
             train_model = torch.compile(model) if cfg.compile else model
-        if cfg.ema_start_frac > 0 and train_time / budget_s >= cfg.ema_start_frac:
+        if cfg.ema_start_frac > 0 and budget_used() >= cfg.ema_start_frac:
             with torch.no_grad():
                 if ema is None:
                     ema = {k: p.detach().clone() for k, p in model.named_parameters()}
