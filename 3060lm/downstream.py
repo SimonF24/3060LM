@@ -28,9 +28,11 @@ DATA = ROOT / "data/sft-downstream512"
 
 def check(run: str) -> dict:
     name = f"ds-{run}"
-    subprocess.run([sys.executable, "sft.py", f"--name={name}", f"--init={ROOT}/training_runs/{run}/final.pt",
-                    f"--data_dir={DATA}", "--batch_size=16", "--grad_accum=8", "--benchmarks=",
-                    "--eval_every=100000"], check=True, cwd=Path(__file__).parent)
+    done = [json.loads(line)["name"] for line in open(ROOT / "sft_results.jsonl")]
+    if name not in done or not (ROOT / f"training_runs/{name}/final.pt").exists():  # else reuse the finished SFT
+        subprocess.run([sys.executable, "sft.py", f"--name={name}", f"--init={ROOT}/training_runs/{run}/final.pt",
+                        f"--data_dir={DATA}", "--batch_size=16", "--grad_accum=8", "--benchmarks=",
+                        "--eval_every=100000"], check=True, cwd=Path(__file__).parent)
     sft = [json.loads(line) for line in open(ROOT / "sft_results.jsonl")]
     sft = [r for r in sft if r["name"] == name][-1]
     tokenizer = Tokenizer.from_file(str(TOKENIZER_PATH))

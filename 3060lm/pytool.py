@@ -7,11 +7,12 @@ The code comes from a downloaded dataset or from the model, so it's treated as u
   imports limited to math and fractions and no names or attributes starting with an underscore
 - it runs with a small set of builtins (no open, eval, exec, getattr or __import__) and a time limit
 - PythonTool runs it in a separate process with a memory cap, so a runaway loop or allocation can't take down training
+  (python pytool.py --serve, which PythonTool starts itself)
 """
 import ast
 import math
-import multiprocessing
 import signal
+import sys
 
 ALLOWED_NODES = {
     "Module", "FunctionDef", "arguments", "arg", "Return", "Assign", "AugAssign", "AnnAssign", "Expr", "Pass",
@@ -109,16 +110,42 @@ def limit_memory(extra: int = MEMORY_LIMIT_BYTES):
 
 
 class PythonTool:
-    """Runs execute() in a separate, memory-limited process, restarting it if a call hangs or the process dies."""
+    """
+    Runs execute() in a separate, memory-limited process (this file run with --serve, which imports nothing heavy),
+    restarting it if a call hangs or the process dies. Not a multiprocessing pool: its workers re-import the caller's
+    main script, which with torch and fla's kernels took about 7 s, longer than the time limit, so every call failed.
+    """
     def __init__(self):
-        self.pool = None
+        self.process = None
 
     def __call__(self, code: str, function: str) -> str:
-        if self.pool is None:
-            self.pool = multiprocessing.get_context("forkserver").Pool(1, initializer=limit_memory)
+        import json
+        import select
+        import subprocess
+        import sys
+        if self.process is None or self.process.poll() is not None:
+            self.process = subprocess.Popen([sys.executable, "-I", __file__, "--serve"], stdin=subprocess.PIPE,
+                                            stdout=subprocess.PIPE, text=True, bufsize=1)
         try:
-            return self.pool.apply_async(execute, (code, function)).get(timeout=TIME_LIMIT_S + 4)
+            self.process.stdin.write(json.dumps([code, function]) + "\n")
+            self.process.stdin.flush()
+            ready, _, _ = select.select([self.process.stdout], [], [], TIME_LIMIT_S + 4)
+            if not ready:
+                raise TimeoutError
+            line = self.process.stdout.readline()
+            if not line:
+                raise ChildProcessError
+            return json.loads(line)
         except Exception as e:
-            self.pool.terminate()
-            self.pool = None
+            self.process.kill()
+            self.process.wait()
+            self.process = None
             return f"Error: {type(e).__name__}"
+
+
+if __name__ == "__main__" and "--serve" in sys.argv:
+    # One request per line, [code, function] as JSON, and one JSON string back
+    import json
+    limit_memory()
+    for request in sys.stdin:
+        print(json.dumps(execute(*json.loads(request))), flush=True)
