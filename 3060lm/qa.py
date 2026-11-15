@@ -250,11 +250,13 @@ def evaluate_qa(model, tokenizer, name: str, limit: int = 2000, max_new_tokens: 
                          for (q, _), r, o in list(zip(questions, replies, outcomes))[:5]]}
 
 
-def evaluate_reading(model, tokenizer, which: str = "squad", limit: int = 2000) -> dict:
+def evaluate_reading(model, tokenizer, which: str = "squad", limit: int = 2000, fit: int = 0) -> dict:
     """
     The go/no-go check: the reply is started with a search call and its results, which contain an answer, and the
     model only has to write the answer. 'squad' hands it the question's own SQuAD paragraph among 2 distractors;
     'retrieved' uses TriviaQA and NQ validation questions whose real BM25 top 3 contains an accepted answer.
+    fit > 0 keeps only the items whose prompt and a 32-token reply fit in that many tokens (for 512-context bases),
+    the same items for every model.
     """
     from chat import generate, prompt_ids, segments
     if which == "squad":
@@ -275,6 +277,9 @@ def evaluate_reading(model, tokenizer, which: str = "squad", limit: int = 2000) 
         for piece, _ in segments(item["prefix"]):
             ids += tokenizer.encode(piece).ids if piece else []
         prompts.append(ids)
+    if fit:
+        kept = [j for j, p in enumerate(prompts) if len(p) + 32 <= fit]
+        items, prompts = [items[j] for j in kept], [prompts[j] for j in kept]
     replies = [tokenizer.decode(r) for r in generate(model, prompts, 32, tokenizer=tokenizer)]
     outcomes = [grade(r, item["answers"]) for r, item in zip(replies, items)]
     n = len(items)

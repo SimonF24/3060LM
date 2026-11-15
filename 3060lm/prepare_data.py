@@ -5,6 +5,7 @@ Builds the pretraining data for the general STEM-leaning mix.
    (GPT-4 style pre-tokenization, but digits are split one per token, which helps arithmetic)
    (skipped with --tokenizer=<path>, which uses an existing tokenizer, such as a distillation teacher's)
 2. Tokenizes every source into data/tokenized/<source>/{train,val}.bin (uint16)
+   (--neutral instead writes only data/tokenized/wiki-neutral/val.bin: Wikipedia passages, for comparing mixes)
    The first VAL_DOCS documents of each source are held out as a fixed val set, and the
    number of UTF-8 bytes in the val text is saved so we can report bits-per-byte (BPB),
    which stays comparable even if we change the tokenizer later.
@@ -127,7 +128,34 @@ def tokenize_source(name, files):
     print(name, meta)
 
 
+def neutral_val(stride: int = 1000):
+    """
+    A val-only source from none of the training mixes: every stride-th of the DPR Wikipedia passages (Dec 2018, 21M
+    100-word passages, the search tool's corpus), as "title\ntext" documents. Web crawls contain some Wikipedia, so
+    it's neutral between mixes rather than unseen.
+    """
+    import csv
+    import gzip
+    csv.field_size_limit(1 << 24)
+    docs = []
+    with gzip.open(RAW / "wiki_dpr/psgs_w100.tsv.gz", "rt", encoding="utf-8", newline="") as f:
+        reader = csv.reader(f, delimiter="\t")
+        next(reader)
+        for n, (_, text, title) in enumerate(reader):
+            if n % stride == 0:
+                docs.append(f"{title}\n{text}")
+    ids, n_bytes = _encode(docs)
+    (OUT / "wiki-neutral").mkdir(parents=True, exist_ok=True)
+    ids.tofile(OUT / "wiki-neutral" / "val.bin")
+    meta = {"val_tokens": len(ids), "val_bytes": n_bytes, "train_tokens": 0, "docs": len(docs), "stride": stride}
+    (OUT / "wiki-neutral" / "meta.json").write_text(json.dumps(meta, indent=2))
+    print("wiki-neutral", meta)
+
+
 if __name__ == "__main__":
+    if "--neutral" in sys.argv:  # only the neutral val set
+        neutral_val()
+        sys.exit()
     if not TOKENIZER_PATH.exists():
         train_tokenizer()
     for name, files in ({n: {**SOURCES, **CANDIDATES}[n] for n in SELECTED} if SELECTED else SOURCES).items():

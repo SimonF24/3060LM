@@ -1,11 +1,14 @@
 """
 Scores a checkpoint on multiple-choice benchmarks, by likelihood: each option is appended to the
-question, and the model's answer is the option with the highest total log-probability.
+question, and the model's answer is the option it finds most likely: by total log-probability (accuracy), per byte
+(acc_norm, the one comparable with published numbers) or relative to the option alone (acc_pmi). See score_benchmark.
 
 Results are appended to benchmarks.jsonl. Small pretrained models score near chance on these, so
 compare the standard errors before reading anything into a difference.
 
-Usage: python evaluate.py ../training_runs/<name>/final.pt [more checkpoints ...]
+Usage: python evaluate.py [--bpb] ../training_runs/<name>/final.pt [more checkpoints ...]
+       --bpb also records val BPB on every source in data/tokenized (the FineWeb-Edu / FineMath score, the candidate
+       sources and the neutral Wikipedia set)
 """
 import json
 import math
@@ -101,6 +104,14 @@ def option_scores(model, sequences: list[tuple[list[int], list[int]]]) -> list[f
 
 
 def score_benchmark(model, tokenizer, name: str) -> dict:
+    """
+    Three ways to pick the option, from the same forward passes:
+    - accuracy: the highest total log-probability, which favors short options
+    - acc_norm: the highest log-probability per byte of the option, lm-eval's usual length correction (it divides by
+      characters, the same for English text), so it's the one to compare with published small models
+    - acc_pmi: total log-probability minus the option's log-probability after just "Answer:", which removes how likely
+      the option is on its own
+    """
     questions = load_benchmark(name)
     sequences, spans = [], []
     for context, options, _ in questions:
@@ -108,16 +119,27 @@ def score_benchmark(model, tokenizer, name: str) -> dict:
         spans.append((len(sequences), len(sequences) + len(options)))
         sequences.extend((context_ids, tokenizer.encode(o).ids) for o in options)
     scores = option_scores(model, sequences)
-    correct = 0
-    chance = 0.0
-    for (start, end), (_, options, answer) in zip(spans, questions):
-        chosen = max(range(start, end), key=lambda i: scores[i]) - start
-        correct += chosen == answer
-        chance += 1 / len(options)
+    neutral = [BOS_ID] + tokenizer.encode("Answer:").ids
+    unique = sorted({o for _, opts, _ in questions for o in opts})
+    unconditional = dict(zip(unique, option_scores(model, [(neutral, tokenizer.encode(o).ids) for o in unique])))
     n = len(questions)
-    accuracy = correct / n
-    return {"accuracy": round(accuracy, 4), "std_err": round(math.sqrt(accuracy * (1 - accuracy) / n), 4),
-            "chance": round(chance / n, 4), "n": n}
+    result = {}
+    for metric in ["accuracy", "acc_norm", "acc_pmi"]:
+        correct = 0
+        for (start, end), (_, options, answer) in zip(spans, questions):
+            if metric == "accuracy":
+                value = [scores[start + k] for k in range(len(options))]
+            elif metric == "acc_norm":
+                value = [scores[start + k] / len(o.encode("utf-8")) for k, o in enumerate(options)]
+            else:
+                value = [scores[start + k] - unconditional[o] for k, o in enumerate(options)]
+            correct += max(range(len(options)), key=value.__getitem__) == answer
+        accuracy = correct / n
+        result[metric] = round(accuracy, 4)
+        result["std_err" if metric == "accuracy" else f"{metric}_std_err"] = round(math.sqrt(accuracy * (1 - accuracy) / n), 4)
+    result["chance"] = round(sum(1 / len(options) for _, options, _ in questions) / n, 4)
+    result["n"] = n
+    return result
 
 
 def load_model(checkpoint_path: str):
@@ -132,10 +154,17 @@ def load_model(checkpoint_path: str):
 
 if __name__ == "__main__":
     tokenizer = Tokenizer.from_file(str(TOKENIZER_PATH))
-    for checkpoint_path in sys.argv[1:]:
+    for checkpoint_path in [a for a in sys.argv[1:] if not a.startswith("--")]:
         model = load_model(checkpoint_path)
         result = {"checkpoint": str(Path(checkpoint_path).resolve().relative_to(ROOT))}
         t0 = time.perf_counter()
+        if "--bpb" in sys.argv:
+            from train import Config, evaluate_bpb
+            cfg = Config()
+            sources = sorted(p.parent.name for p in Path(cfg.data_dir).glob("*/val.bin"))
+            cfg.eval_also = [s for s in sources if s not in cfg.mix]
+            result["val_bpb"] = {k: round(v, 4) for k, v in evaluate_bpb(model, cfg).items()}
+            print("val_bpb", result["val_bpb"], flush=True)
         for name in FILES:
             result[name] = score_benchmark(model, tokenizer, name)
             print(name, result[name], flush=True)
