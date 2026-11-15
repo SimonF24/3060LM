@@ -37,6 +37,9 @@ class TransformerConfig:
     loop_start: int = 0
     loop_end: int = 0
     num_loops: int = 1
+    # "attention", or "recurrent": a linear RNN in place of attention (see recurrent_mix), except in attention_layers
+    mixer: str = "attention"
+    attention_layers: list = field(default_factory=list)
     
     def __post_init__(self):
         if self.model_dim % self.num_heads != 0:
@@ -78,10 +81,61 @@ class KVCache:
         return self.keys[slot][:, :, :self.used], self.values[slot][:, :, :self.used]
 
 
+RECURRENT_CHUNK = 64
+
+
+def recurrent_mix(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, log_decay: torch.Tensor) -> torch.Tensor:
+    """
+    A linear RNN with a per-head, per-token decay (Mamba-2's form): the state S_t = a_t S_{t-1} + k_t^T v_t is a
+    head_dim x head_dim matrix, and the output is q_t S_t. q, k, v are (batch, heads, seq_len, head_dim) and log_decay
+    (batch, heads, seq_len) holds log a_t <= 0. Computed in chunks: within a chunk as masked attention weighted by the
+    decay between positions, across chunks by carrying the state, so it trains in parallel but has a fixed-size state.
+    """
+    b, h, t, d = q.shape
+    c = RECURRENT_CHUNK
+    pad = (-t) % c
+    if pad:
+        q, k, v = (F.pad(x, (0, 0, 0, pad)) for x in (q, k, v))
+        log_decay = F.pad(log_decay, (0, pad))
+    n = (t + pad) // c
+    q, k, v = (x.reshape(b, h, n, c, d) for x in (q, k, v))
+    cum = log_decay.float().reshape(b, h, n, c).cumsum(-1)  # log of the decay from the chunk start to each position
+    causal = torch.ones(c, c, dtype=torch.bool, device=q.device).tril()
+    weights = (cum[..., :, None] - cum[..., None, :]).masked_fill(~causal, float("-inf")).exp()
+    out = ((q @ k.transpose(-1, -2)) * weights.to(q.dtype)) @ v  # within each chunk
+    # Each chunk's own contribution to the state at its end, then the state carried across chunks
+    to_end = (cum[..., -1:] - cum).exp().to(k.dtype)
+    local = (k * to_end[..., None]).transpose(-1, -2) @ v  # (b, h, n, d, d)
+    chunk_decay = cum[..., -1].exp()  # (b, h, n)
+    state = torch.zeros(b, h, d, d, dtype=torch.float32, device=q.device)
+    before = []
+    for i in range(n):
+        before.append(state)
+        state = state * chunk_decay[:, :, i, None, None] + local[:, :, i].float()
+    before = torch.stack(before, dim=2).to(q.dtype)  # the state entering each chunk
+    out = out + (q * cum.exp().to(q.dtype)[..., None]) @ before
+    return out.reshape(b, h, n * c, d)[:, :, :t]
+
+
 class TransformerBlock(nn.Module):
-    def __init__(self, config: TransformerConfig):
+    def __init__(self, config: TransformerConfig, layer: int = 0):
         super().__init__()
         self.config = config
+        self.recurrent = config.mixer == "recurrent" and layer not in config.attention_layers
+        if self.recurrent:
+            assert config.num_kv_heads == config.num_heads, "recurrent layers don't support grouped-query attention"
+            h = config.num_heads
+            # Mamba-2's initialization: a_t = exp(-A * softplus(decay_proj(x) + dt_bias)), A in [1, 16] and the
+            # softplus starting between 0.001 and 0.1, so heads range from short to long memory
+            self.decay_proj = nn.Linear(config.model_dim, h, bias=False)
+            self.A_log = nn.Parameter(torch.empty(h).uniform_(1, 16).log())
+            dt = torch.exp(torch.empty(h).uniform_(math.log(1e-3), math.log(1e-1)))
+            self.dt_bias = nn.Parameter(dt + torch.log(-torch.expm1(-dt)))  # the softplus inverse of dt
+            # A short causal depthwise convolution on q, k and v, which linear RNNs rely on for local patterns
+            self.conv = nn.Conv1d(3 * config.model_dim, 3 * config.model_dim, 4, groups=3 * config.model_dim,
+                                  padding=3, bias=False)
+            self.out_gate = nn.Linear(config.model_dim, config.model_dim, bias=False)
+            self.out_norm = nn.RMSNorm(config.head_dim)
         if config.value_residual:
             self.value_mix = nn.Parameter(torch.tensor(0.5))
         
@@ -143,6 +197,8 @@ class TransformerBlock(nn.Module):
         q = self.q_proj(x)
         k = self.k_proj(x)
         v = self.v_proj(x)
+        if self.recurrent:
+            return self.recurrent_forward(x, x_orig, q, k, v, v_first, cache)
         # Reshape to (batch_size, seq_len, num_heads, head_dim)
         # then (batch_size, num_heads, seq_len, head_dim) for multi-head attention
         q = q.view(batch_size, seq_len, self.config.num_heads, self.config.head_dim).transpose(1, 2)
@@ -190,6 +246,31 @@ class TransformerBlock(nn.Module):
         x = x + x_orig
         return x, v_first
 
+    def mlp(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.mlp_prenorm(x)
+        if self.config.activation == "swiglu":
+            return x + self.mlp_contract(self.mlp_expand(h) * F.silu(self.glu_gate(h)))
+        return x + self.mlp_contract(F.relu(self.mlp_expand(h)) ** 2)
+
+    def recurrent_forward(self, x, x_orig, q, k, v, v_first, cache):
+        assert cache is None, "recurrent layers don't have a generation cache yet"
+        c = self.config
+        batch_size, seq_len, model_dim = x.size()
+        qkv = self.conv(torch.cat([q, k, v], dim=-1).transpose(1, 2))[..., :seq_len].transpose(1, 2)
+        q, k, v = (F.silu(t).view(batch_size, seq_len, c.num_heads, c.head_dim).transpose(1, 2)
+                   for t in qkv.chunk(3, dim=-1))
+        if v_first is None:
+            v_first = v
+        elif c.value_residual:
+            v = self.value_mix * v + (1 - self.value_mix) * v_first
+        if c.qk_norm:
+            q, k = self.q_norm(q), self.k_norm(k)
+        q = q / math.sqrt(c.head_dim)  # with normalized keys, each update's size is bounded
+        log_decay = -self.A_log.exp() * F.softplus(self.decay_proj(x).float() + self.dt_bias)
+        out = self.out_norm(recurrent_mix(q, k, v, log_decay.transpose(1, 2)))
+        out = out.transpose(1, 2).reshape(batch_size, seq_len, model_dim) * F.silu(self.out_gate(x))
+        return self.mlp(self.attention_out_proj(out) + x_orig), v_first
+
 class Transformer(nn.Module):
     def __init__(self, config: TransformerConfig):
         super().__init__()
@@ -221,7 +302,7 @@ class Transformer(nn.Module):
         self.register_buffer("rope_sin", rope_sin, persistent=False)
 
         self.transformer_layers = nn.ModuleList([
-            TransformerBlock(config) for _ in range(config.num_layers)
+            TransformerBlock(config, i) for i in range(config.num_layers)
         ])
         
         if config.embed_skip:

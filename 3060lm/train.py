@@ -48,6 +48,8 @@ class Config:
     logit_softcap: float = 0.0
     embed_skip: bool = False
     value_residual: bool = False
+    mixer: str = "attention"  # or "recurrent" (model.py)
+    attention_layers: list = field(default_factory=list)  # with mixer=recurrent, the layers that keep attention
     bigram_rows: int = 0
     align_starts: bool = False  # start every training window at a document boundary
     # optimization
@@ -61,7 +63,11 @@ class Config:
     # The micro-batch shrinks as seq_len grows, so the tokens per micro-batch (and memory) stay about constant.
     seq_schedule: list = field(default_factory=list)
     accum_schedule: list = field(default_factory=list)
-    mix_schedule: list = field(default_factory=list)  # [[progress, {source: weight}], ...], the training mix by stage; val BPB still uses mix
+    # The val BPB score's sources and weights; empty uses mix. Keeping it at the default mix lets runs with different
+    # training data be compared on the same val text
+    eval_mix: dict = field(default_factory=dict)
+    eval_also: list = field(default_factory=list)  # other sources whose val BPB is reported but not in the score
+    mix_schedule: list = field(default_factory=list)  # [[progress, {source: weight}], ...], the training mix by stage; val BPB uses eval_mix
     beta2: float = 0.999
     muon_lr: float = 0.0  # if > 0, 2D hidden layer weights use Muon at this LR, everything else stays on AdamW
     muon_momentum: float = 0.95
@@ -145,7 +151,8 @@ def evaluate_bpb(model, cfg: Config) -> dict:
     """
     model.eval()
     results = {}
-    for name in cfg.mix:
+    eval_mix = cfg.eval_mix or cfg.mix
+    for name in list(eval_mix) + [n for n in cfg.eval_also if n not in eval_mix]:
         meta = json.loads((Path(cfg.data_dir) / name / "meta.json").read_text())
         val = np.memmap(Path(cfg.data_dir) / name / "val.bin", dtype=np.uint16, mode="r")
         n = min(len(val), cfg.eval_max_tokens)
@@ -169,8 +176,8 @@ def evaluate_bpb(model, cfg: Config) -> dict:
             loss = F.cross_entropy(logits.float().flatten(0, 1), x[:, 1:].flatten(), reduction="none")
             total_nats += (loss * mask.flatten()).sum().item()
         results[name] = total_nats / math.log(2) / n_bytes
-    weights = {n: w / sum(cfg.mix.values()) for n, w in cfg.mix.items()}
-    results["weighted"] = sum(weights[n] * results[n] for n in cfg.mix)
+    weights = {n: w / sum(eval_mix.values()) for n, w in eval_mix.items()}
+    results["weighted"] = sum(weights[n] * results[n] for n in eval_mix)
     model.train()
     return results
 
@@ -298,7 +305,7 @@ def main():
                                   mlp_dim=cfg.mlp_dim, embed_dim=cfg.embed_dim, loop_start=cfg.loop_start,
                                   loop_end=cfg.loop_end, num_loops=cfg.num_loops,
                                   logit_softcap=cfg.logit_softcap, embed_skip=cfg.embed_skip, value_residual=cfg.value_residual,
-                                  bigram_rows=cfg.bigram_rows)
+                                  bigram_rows=cfg.bigram_rows, mixer=cfg.mixer, attention_layers=cfg.attention_layers)
     model = Transformer(model_cfg).cuda()
     n_params = sum(p.numel() for p in model.parameters())
     print(f"{cfg.name}: {n_params / 1e6:.1f}M parameters")

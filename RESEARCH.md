@@ -16,6 +16,23 @@ In rough priority order. Each item gets a 45-minute run against the current best
 
 **Revisit on longer runs, since 45 minutes can't settle them:** model size and shape, untied embeddings, GQA, wider MLPs.
 
+**Recurrent models and exact recall** (exploratory; unlikely to beat the Transformer on our benchmarks, but they ask a
+question of their own):
+1. **A linear RNN at speedrun scale.** model.py's `mixer=recurrent` replaces attention with a Mamba-2-style linear
+   recurrence (per-head data-dependent decay, short convolution, gated output), computed in 64-token chunks in plain
+   PyTorch. Compare BPB with 19a, and a hybrid keeping attention in 2 of 12 layers. At 512 context attention is only
+   about 10% of the compute, so this is about quality and the fixed-size state, not training speed. A Triton kernel
+   library (flash-linear-attention) would be faster, if installed.
+2. **Is there a recall gap?** Reading SFT at 512 context on each, then the SQuAD reading check: the answer is in a
+   passage read before the question, which an RNN must have kept in its state.
+3. **A reread tool.** `>>> reread("phrase")` feeds back the earlier sentence containing the phrase, so the RNN can pull
+   exact text into its state after it knows the question, the way search pulls in Wikipedia. Demonstrations come from
+   SQuAD, where the answer's sentence is known. Recurrent models are known to recall much better when shown the context
+   twice, so a targeted reread should help.
+4. **Bidirectional reading.** A prefix model reads the prompt in both directions, so the passage is processed knowing
+   the question, and generates left to right. Needs a matching pretraining objective (random prefix/continuation
+   splits), so it comes after 3.
+
 **Low priority:**
 - **Linear attention and SSMs:** attention itself is only about 10% of forward FLOPs at 512 context, and lookup precision matters for the search idea. Worth another look if contexts grow well beyond 512, likely as a hybrid.
 - **Test-time looping:** looped layers lost in pretraining (07d, 07e). Could still be tested for RL, where more thinking per token might help.

@@ -235,6 +235,8 @@ def generate(model, prompts: list[list[int]], max_new_tokens: int, temperature: 
     """
     if not prompts:
         return []
+    if any(getattr(layer, "recurrent", False) for layer in model.transformer_layers):
+        cache = False  # recurrent layers have no generation cache yet
     max_len = model.config.max_seq_len
     outputs = [None] * len(prompts)
     order = sorted(range(len(prompts)), key=lambda i: len(prompts[i]))

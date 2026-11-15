@@ -33,6 +33,13 @@ SOURCES = {
     "fineweb-edu": sorted((RAW / "fineweb-edu/sample/10BT").glob("*.parquet")),
     "finemath": sorted((RAW / "finemath/finemath-4plus").glob("*.parquet")),
 }
+CANDIDATES = {  # data comparison sources (download_data.py --candidates), tokenized with the existing tokenizer
+    "climbmix": sorted((RAW / "climbmix-400b-shuffle").glob("*.parquet")),
+    "cosmopedia": sorted((RAW / "smollm-corpus/cosmopedia-v2").glob("*.parquet")),
+    "python-edu": sorted((RAW / "python-edu-cleaned/data").glob("*.parquet")),
+}
+# Pass --sources=a,b to tokenize only those sources (from SOURCES or CANDIDATES), keeping what's already in OUT
+SELECTED = next((a.split("=", 1)[1].split(",") for a in sys.argv[1:] if a.startswith("--sources=")), None)
 if "--speedrun-shards" in sys.argv:  # only the shards speedruns use, even if more have been downloaded
     SOURCES = {"fineweb-edu": SOURCES["fineweb-edu"][:1], "finemath": SOURCES["finemath"][:2]}
 TOKENIZER_SAMPLE_BYTES = 400_000_000  # per source, keeps tokenizer training RAM modest
@@ -123,5 +130,5 @@ def tokenize_source(name, files):
 if __name__ == "__main__":
     if not TOKENIZER_PATH.exists():
         train_tokenizer()
-    for name, files in SOURCES.items():
+    for name, files in ({n: {**SOURCES, **CANDIDATES}[n] for n in SELECTED} if SELECTED else SOURCES).items():
         tokenize_source(name, files)
