@@ -20,7 +20,7 @@ from tokenizers import Tokenizer
 import torch
 import torch.nn.functional as F
 
-from model import Transformer, TransformerConfig
+from model import Transformer, TransformerConfig, cap_gpu_memory
 
 ROOT = Path(__file__).parent.parent
 BENCHMARK_DIR = ROOT / "data/benchmarks"
@@ -121,6 +121,7 @@ def score_benchmark(model, tokenizer, name: str) -> dict:
 
 
 def load_model(checkpoint_path: str):
+    cap_gpu_memory()
     ckpt = torch.load(checkpoint_path, map_location="cuda")
     # head_dim is derived in TransformerConfig.__post_init__, so it isn't a constructor argument
     model_config = {k: v for k, v in ckpt["model_config"].items() if k != "head_dim"}

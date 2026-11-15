@@ -182,11 +182,11 @@ The original arXiv/PubMed pipeline (EDA notebook, preprocessing, tokenizer, data
 5. ~~**RL with search and abstention (exploratory)**~~: confident wrong answers fell from about 100% to 1.8%, but only by abstaining on nearly everything; at 101M parameters the model finds the answer in its passages about 9% of the time.
 6. ~~**Second model**~~: one combined SFT with reading and 12 TinyGSM shards, then math RL: GSM8K 41.2%, SVAMP 57.5%, and search answers 12.8% of TriviaQA correctly.
 7. ~~**Fewer wrong factual answers**~~: SFT on the model's own answers (kept when right, "I don't know" when wrong), then a short math RL: wrong TriviaQA answers 28.2% → 7.8%, correct 12.8% → 7.5%, math about unchanged.
-8. **Next:** code data and a stronger base model; more correct factual answers needs better reading of retrieved passages, which a stronger base should help.
+8. **Next:** code data and a stronger base model; more correct factual answers needs better reading of retrieved passages, which a stronger base should help. The steps are in [RESEARCH.md](RESEARCH.md#backlog).
 
 ## System Specs
 
 CPU: AMD Ryzen 5 3600  
 GPU: NVIDIA GeForce RTX 3060 (12 GB)  
-RAM: 32 GB (4 x TEAMGROUP-UD4-3200), with about 15 GB visible under WSL2 by default  
+RAM: 32 GB (4 x TEAMGROUP-UD4-3200), with 24 GB given to WSL2 (`memory=24GB` in `.wslconfig`; the default is half)  
 SSD: SPCC M.2 PCIe SSD (2 TB)

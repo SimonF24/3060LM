@@ -2,29 +2,94 @@
 
 The plan and the ideas behind it. Measured scores are in [RESULTS.md](RESULTS.md). When a backlog item gets run, move its outcome there and remove it here.
 
-## Speedrun Backlog
+## Backlog
 
-In rough priority order. Each item gets a 45-minute run against the current best recipe, and a single-run gain under 0.01 BPB needs a second seed before it's accepted.
+From a review of the repo on 2026-11-15. Sections are in the order they should be done: the measurement items change
+how every later comparison is read, and the base model items decide the third model's 24-hour run.
+
+### Measurement
+
+1. **A downstream check for pretraining changes.** BPB gains haven't shown up in the benchmarks at 45 minutes (12b),
+   and the ClimbMix decision rested on +1.5 points with standard errors near 1. The recall check (21a-b) already has
+   the pattern: speedrun base, a short SFT, then a task eval. Add a TinyGSM slice to that SFT and report GSM8K, SVAMP
+   and SQuAD reading for each candidate base, next to its BPB.
+2. **Multiple-choice scoring without the length bias.** Summed log-probability favors short options, and ARC-Challenge
+   scores below chance. Report log-probability per byte of the option as the main score (lm-eval's `acc_norm`, so the
+   numbers stay comparable with published small models), and log p(option | question) - log p(option | "Answer:") as
+   an extra column. Rescore long-704 and 19a to see how much the standard errors and rankings change.
+3. **A neutral BPB set.** Held-out text from none of the training sources, so data mixes can be compared without the
+   FineWeb-Edu val set favoring mixes that train on FineWeb-Edu.
+4. **Risk-coverage curve for QA.** QA RL only moved the answering threshold. On rl-v2, measure whether the answer's
+   log-probability, or agreement among 8 samples, separates right answers from wrong ones. If it does, abstention
+   becomes a threshold set at inference with no training, and the curve replaces the single +1 / 0 / -1 score.
+
+### Base model for the third model
+
+1. **Retrain the tokenizer with code and ClimbMix.** The current one gets 2.99 bytes per token on python-edu against
+   4.42 on FineWeb-Edu, and the math tool is Python. Keep one token per digit. This is the first step of the third
+   model, not a quick change: every pretraining and SFT set is re-tokenized, and 19a needs a rerun as the new baseline,
+   since only BPB compares across tokenizers.
+2. **Training mix:** ClimbMix, FineMath and python-edu. FineMath's 30% share was never varied; test 15% and 30% with
+   the downstream check, since its purpose is math after SFT.
+3. **Longer context and task-like data at the end (mid-training).** Pretraining stops at 512, SFT then has to teach
+   RoPE positions up to 1024, and search results are long. Train the last 15-20% at 1024 on a higher-quality mix
+   that includes task-like text: TinyGSM solutions, reading passages with questions, some chat, and the best-scored
+   web text. Post-training gains came mostly from data the base had never seen (TinyGSM, SQuAD), and larger open models
+   get much of their gain from this stage. Compare on the downstream check. The sequence schedule that tied (10c,
+   11c, 12a) only went from 128 up to 512.
+4. **Untied embeddings with their own learning rates.** 05c untied them at one shared LR and lost. nanochat gives the
+   embedding a much higher LR than the output head. Sampled softmax also makes a separate head cheaper than it was.
+5. **Model size from 3-4 hour runs** of 12×512, 16×640 and 16×704 with the full schedule. The 24-hour run at 22 tokens
+   per parameter was never compared with another size, and 45 minutes can't settle it.
+
+### Speedrun ideas
+
+Each item gets a 45-minute run against the current best recipe, and a single-run gain under 0.01 BPB needs a second
+seed before it's accepted.
 
 | Idea | Why try it | Source |
 |---|---|---|
 | Multi-token prediction | Extra training signal per token | NanoGPT speedrun #53 |
+| Polar Express coefficients and NorMuon | Small changes to BatchedMuon's orthogonalization and update scaling. Recalled from the speedrun's later records, so check its record table first | NanoGPT speedrun |
+| Batches loaded on a background thread | get_batch takes 9.7 ms of a 269 ms micro-batch at 16×704 | Our profile |
+| Fused full-softmax loss | The head and loss cost 90 ms per micro-batch in the last 15%, on a materialized fp32 copy of the logits | Our profile |
 | Profile the throughput gap | Effective batch 32 ran at 43.1k tok/s and 64 at 40.5k, for an unknown reason | Our runs |
-| Profile real GPU time per component | The compute shares here are FLOP estimates, not measurements | Our runs |
-| Quality curriculum | Order FineWeb-Edu by its edu score, or save the top scores for the warmdown. Needs re-tokenizing with scores; mix annealing alone tied (17a) | Curriculum and annealing literature |
-| NVIDIA ClimbMix dataset | Cut nanochat's time-to-GPT-2 from 2.76 to 2.02 hours, but needs its own comparison | nanochat |
 
-**Revisit on longer runs, since 45 minutes can't settle them:** model size and shape, untied embeddings, GQA, wider MLPs.
+**Revisit on longer runs, since 45 minutes can't settle them:** GQA, wider MLPs.
 
-**Recurrent models and exact recall** (exploratory; unlikely to beat the Transformer on our benchmarks, but they ask a
-question of their own):
-1. **A linear RNN at speedrun scale.** model.py's `mixer=recurrent` replaces attention with a Mamba-2-style linear
-   recurrence (per-head data-dependent decay, short convolution, gated output), computed in 64-token chunks in plain
-   PyTorch. Compare BPB with 19a, and a hybrid keeping attention in 2 of 12 layers. At 512 context attention is only
-   about 10% of the compute, so this is about quality and the fixed-size state, not training speed. A Triton kernel
-   library (flash-linear-attention) would be faster, if installed.
-2. **Is there a recall gap?** Reading SFT at 512 context on each, then the SQuAD reading check: the answer is in a
-   passage read before the question, which an RNN must have kept in its state.
+### Post-training
+
+1. **Majority vote on math.** Sample 8 replies, run each, and answer with the most common result. Generation is fast
+   enough now. Report it in its own column beside the greedy score.
+2. **More reading data.** 87,599 SQuAD questions give 37-39% extraction from a handed paragraph. The MRQA collection
+   (NewsQA, TriviaQA and NQ with evidence, HotpotQA, SearchQA) is several times larger, and cloze questions made from
+   the 21M Wikipedia passages on disk (hide an entity, ask for it) are unlimited and need no teacher. Also score
+   reading with normalized F1, since exact match counts near misses as wrong.
+3. **A wider RL problem pool.** RL sees GSM8K's 7,473 training problems for 1.7 epochs, and its effect on SVAMP is
+   inconsistent (-1.7 points in rl-tinygsm8, +5.5 in rl-v2). Add generated problems with computed answers, TinyGSM
+   problems (answer from the executed solution) and other checkable sets. SVAMP stays held out, which rules out
+   ASDiv-A as is: SVAMP was built by varying ASDiv-A problems. Any outside set (ASDiv, MAWPS) goes through the same
+   10-gram decontamination against GSM8K test and SVAMP as TinyGSM.
+4. **Abstention replay inside math RL.** Math RL makes the model answer QA more: precision when answering fell from
+   58% to 49% in rl-abstain. Add a supervised batch of the abstention labels to each RL step, in place of a separate
+   SFT followed by another RL.
+5. **All of TinyGSM, on a base pretrained with code.** The TinyGSM paper reports about 63% on GSM8K at 125M
+   parameters with all 12.3M problems (recalled, not re-read; its models were pretrained on code, and its headline
+   results pair the generator with a separate verifier, so check which setup the 125M figure is before relying on
+   it). 41% is probably not this size's limit either way.
+
+### Recurrent models and exact recall
+
+Exploratory. Done so far: the linear RNN is 0.029 BPB behind attention at equal tokens and finds the SQuAD answer half
+as often (8.1% vs 15.8%), and a hybrid with 2 attention layers of 12 recovers about half of each gap (21a-b in
+RESULTS.md). Reading is already the main model's bottleneck, so only the hybrid has a path into it.
+
+1. **Gated DeltaNet.** `mixer=deltanet` is implemented with a generation cache but hasn't had a run. Same comparison
+   as 21a: BPB at 158M tokens, then the recall check.
+2. **Question order.** Reading SFT and the reading check with the question before the passages (as now), after them,
+   and in both places, for 19a, 21a, 21b and a DeltaNet run. Recurrent models are reported to recall much better when
+   they know the question before reading; the gap we measured is with the question already first, so this shows how
+   much ordering is worth here. About 30 minutes plus the DeltaNet pretraining run.
 3. **A reread tool.** `>>> reread("phrase")` feeds back the earlier sentence containing the phrase, so the RNN can pull
    exact text into its state after it knows the question, the way search pulls in Wikipedia. Demonstrations come from
    SQuAD, where the answer's sentence is known. Recurrent models are known to recall much better when shown the context
@@ -41,7 +106,8 @@ OCR and counting. About 6-8 GPU-hours and 30-50 GB of images (ask before downloa
 ChartQA. The borrowed encoder must be stated plainly, as TinyGSM's generated data is.
 
 **Low priority:**
-- **Linear attention and SSMs:** attention itself is only about 10% of forward FLOPs at 512 context, and lookup precision matters for the search idea. Worth another look if contexts grow well beyond 512, likely as a hybrid.
+- **Quality curriculum:** order FineWeb-Edu by its edu score, or save the top scores for the warmdown. Needs re-tokenizing with scores, and mix annealing alone tied (17a).
+- **Linear attention and SSMs for speed:** attention itself is only about 10% of forward FLOPs at 512 context, and lookup precision matters for search. Worth another look if contexts grow well beyond 512, likely as a hybrid.
 - **Test-time looping:** looped layers lost in pretraining (07d, 07e). Could still be tested for RL, where more thinking per token might help.
 
 ## Long-Run Plan

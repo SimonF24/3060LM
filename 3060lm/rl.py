@@ -32,7 +32,7 @@ import torch.nn.functional as F
 from torch.utils.tensorboard import SummaryWriter
 
 from chat import END, GSM8K_DIR, PAD, TOKENIZER_PATH, evaluate_math, extract_number, generate, prompt_ids
-from model import Transformer, TransformerConfig
+from model import Transformer, TransformerConfig, cap_gpu_memory
 from qa import REWARDS, evaluate_qa, grade, load_questions
 from train import build_optimizers, parse_args, stage_value
 
@@ -131,6 +131,7 @@ def policy_loss(model, batch: list[tuple[list[int], list[int], float]], n_tokens
 
 def main():
     cfg = parse_args(RLConfig)
+    cap_gpu_memory()
     run_dir = ROOT / "training_runs" / cfg.name
     run_dir.mkdir(parents=True, exist_ok=True)
     writer = SummaryWriter(log_dir=str(run_dir))

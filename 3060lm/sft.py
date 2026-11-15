@@ -24,7 +24,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from chat import TOKENIZER_PATH, evaluate_math
 from qa import evaluate_qa
-from model import Transformer, TransformerConfig
+from model import Transformer, TransformerConfig, cap_gpu_memory
 from train import build_optimizers, parse_args
 
 ROOT = Path(__file__).parent.parent
@@ -74,6 +74,7 @@ def val_loss(model, ids: np.ndarray, mask: np.ndarray, batch_size: int) -> float
 
 def main():
     cfg = parse_args(SFTConfig)
+    cap_gpu_memory()
     torch.manual_seed(cfg.seed)
     run_dir = ROOT / "training_runs" / cfg.name
     run_dir.mkdir(parents=True, exist_ok=True)

@@ -500,6 +500,27 @@ class Transformer(nn.Module):
             x = c.logit_softcap * torch.tanh(x / c.logit_softcap)
         return x
     
+
+_memory_capped = False
+
+
+def cap_gpu_memory():
+    """
+    Limits PyTorch to the GPU memory that is free when the script starts, so a run that needs more fails with an
+    out-of-memory error. Without this, the Windows driver lets a WSL process spill past the card's memory into system
+    RAM, which runs several times slower without saying so (rl-curriculum peaked at 14.8GB on a 12GB card), and its
+    "Prefer No Sysmem Fallback" setting has no effect under WSL (driver 621.01). The limit is set once, so memory
+    another program takes later can still push a run into system RAM by that amount.
+    """
+    global _memory_capped
+    if _memory_capped or not torch.cuda.is_available():
+        return
+    free, total = torch.cuda.mem_get_info()
+    torch.cuda.set_per_process_memory_fraction(free / total)
+    _memory_capped = True
+    print(f"GPU memory limit: {free / 1e9:.1f}GB of {total / 1e9:.1f}GB", flush=True)
+
+
 if __name__ == "__main__":
     # Test the model, to make sure it runs without errors
     batch_size = 2 # Test batch size

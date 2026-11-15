@@ -19,7 +19,7 @@ import torch
 import torch.nn.functional as F
 from torch.utils.tensorboard import SummaryWriter
 
-from model import Transformer, TransformerConfig
+from model import Transformer, TransformerConfig, cap_gpu_memory
 
 ROOT = Path(__file__).parent.parent
 
@@ -293,6 +293,7 @@ def lr_schedule(step: int, progress: float, cfg: Config) -> float:
 
 def main():
     cfg = parse_args()
+    cap_gpu_memory()
     torch.manual_seed(cfg.seed)
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
