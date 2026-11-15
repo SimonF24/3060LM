@@ -37,7 +37,8 @@ class TransformerConfig:
     loop_start: int = 0
     loop_end: int = 0
     num_loops: int = 1
-    # "attention", or "recurrent": a linear RNN in place of attention (see recurrent_mix), except in attention_layers
+    # "attention"; "recurrent", a linear RNN in place of attention (see recurrent_mix); or "deltanet", a Gated DeltaNet
+    # (see recurrent_steps). The recurrent mixers keep attention in attention_layers
     mixer: str = "attention"
     attention_layers: list = field(default_factory=list)
     
@@ -57,17 +58,30 @@ class KVCache:
     of the batch has its own positions, so rows can hold sequences of different lengths. The buffers are allocated
     once, so a decode step can be captured as a CUDA graph.
     """
-    def __init__(self, keys: list[torch.Tensor], values: list[torch.Tensor]):
-        self.keys, self.values = keys, values  # per layer application: (batch, kv_heads, max_len, head_dim)
-        self.positions = self.mask = None
+    def __init__(self, keys: list, values: list, states: list | None = None, convs: list | None = None):
+        # Per layer application: attention layers have keys and values (batch, kv_heads, max_len, head_dim) and None
+        # for the rest; recurrent layers have a state (batch, heads, head_dim, head_dim) in float32 and the last 3
+        # inputs to their short convolution (batch, 3, 3 * model_dim), and None keys and values
+        self.keys, self.values = keys, values
+        self.states = states or [None] * len(keys)
+        self.convs = convs or [None] * len(keys)
+        self.positions = self.mask = self.lengths = None
+
+    def row(self, j: int) -> "KVCache":
+        """A view of row j: writes through it land in this cache."""
+        view = lambda xs: [x[j:j + 1] if x is not None else None for x in xs]
+        return KVCache(view(self.keys), view(self.values), view(self.states), view(self.convs))
         self.used = 0
 
-    def start(self, positions: torch.Tensor, used: int | None = None):
+    def start(self, positions: torch.Tensor, used: int | None = None, lengths: torch.Tensor | None = None):
         """
         Sets the positions (batch, seq_len) of the tokens in the next forward pass. Attention covers the first used
         cache entries, which must include every position; passing it avoids a GPU sync, as CUDA graphs require.
         """
         self.positions = positions
+        # Optional (batch,) prompt lengths for a right-padded prefill: recurrent layers pass their state unchanged
+        # through the padding, so each row ends with the state after its own last token. Set for this pass only
+        self.lengths = lengths
         self.used = used if used is not None else int(positions.max()) + 1
         # Each token attends to the cache entries at or before its own position
         keys = torch.arange(self.used, device=positions.device)
@@ -82,19 +96,53 @@ class KVCache:
 
 
 RECURRENT_CHUNK = 64
-try:  # flash-linear-attention's Triton kernel for the same recurrence, about 3.6x faster than recurrent_mix
+try:  # flash-linear-attention's Triton kernels: the same recurrences, recurrent_mix's about 3.6x faster
+    from fla.ops.gated_delta_rule import chunk_gated_delta_rule
     from fla.ops.simple_gla import chunk_simple_gla
 except ImportError:
-    chunk_simple_gla = None
+    chunk_gated_delta_rule = chunk_simple_gla = None
 
 
-def recurrent(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, log_decay: torch.Tensor) -> torch.Tensor:
-    """recurrent_mix, with fla's kernel when it's installed and the tensors are on the GPU."""
-    if chunk_simple_gla is None or not q.is_cuda:
-        return recurrent_mix(q, k, v, log_decay)
-    out, _ = chunk_simple_gla(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2),
-                              g=log_decay.float().transpose(1, 2), scale=1.0)
-    return out.transpose(1, 2)
+def recurrent_steps(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, log_decay: torch.Tensor,
+                    beta: torch.Tensor | None, state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    The recurrences one token at a time from a given state (batch, heads, head_dim, head_dim), for generation steps
+    and as the reference on the CPU. Without beta, S_t = a_t S_{t-1} + k_t^T v_t (recurrent_mix). With beta, the
+    Gated DeltaNet rule: decay, then move the value stored under k_t toward v_t by beta_t,
+    S_t = a_t S_{t-1} + beta_t k_t^T (v_t - k_t a_t S_{t-1}), which overwrites old associations instead of piling on.
+    The output is q_t S_t. Returns the outputs and the final state.
+    """
+    outs = []
+    for t in range(q.size(2)):
+        state = state * log_decay[:, :, t].float().exp()[..., None, None]
+        kt, vt = k[:, :, t].float(), v[:, :, t].float()
+        if beta is not None:
+            vt = (vt - (kt[..., None, :] @ state).squeeze(-2)) * beta[:, :, t, None].float()
+        state = state + kt[..., :, None] * vt[..., None, :]
+        outs.append((q[:, :, t].float()[..., None, :] @ state).squeeze(-2))
+    return torch.stack(outs, dim=2).to(q.dtype), state
+
+
+def recurrent_chunked(q, k, v, log_decay, beta, state=None):
+    """
+    Many tokens at once, with fla's kernels on the GPU (recurrent_mix or recurrent_steps otherwise), from an optional
+    starting state. Returns the outputs and the final state (None when no starting state was given).
+    """
+    if q.is_cuda and (chunk_gated_delta_rule if beta is not None else chunk_simple_gla) is not None:
+        t = lambda x: x.transpose(1, 2)
+        k, v = k.to(q.dtype), v.to(q.dtype)  # the kernels need one dtype (the value-residual mix can promote v)
+        args = dict(scale=1.0, initial_state=state, output_final_state=state is not None)
+        if beta is None:
+            out, final = chunk_simple_gla(t(q), t(k), t(v), g=t(log_decay.float()), **args)
+        else:
+            out, final = chunk_gated_delta_rule(t(q), t(k), t(v), g=t(log_decay.float()), beta=t(beta.float()), **args)
+        return t(out), final
+    if beta is None and state is None:
+        return recurrent_mix(q, k, v, log_decay), None
+    b, h, _, d = q.shape
+    out, final = recurrent_steps(q, k, v, log_decay, beta,
+                                 state if state is not None else q.new_zeros(b, h, d, d, dtype=torch.float32))
+    return out, final if state is not None else None
 
 
 def recurrent_mix(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, log_decay: torch.Tensor) -> torch.Tensor:
@@ -134,7 +182,8 @@ class TransformerBlock(nn.Module):
     def __init__(self, config: TransformerConfig, layer: int = 0):
         super().__init__()
         self.config = config
-        self.recurrent = config.mixer == "recurrent" and layer not in config.attention_layers
+        self.recurrent = config.mixer in ("recurrent", "deltanet") and layer not in config.attention_layers
+        self.delta = self.recurrent and config.mixer == "deltanet"
         if self.recurrent:
             assert config.num_kv_heads == config.num_heads, "recurrent layers don't support grouped-query attention"
             h = config.num_heads
@@ -149,6 +198,8 @@ class TransformerBlock(nn.Module):
                                   padding=3, bias=False)
             self.out_gate = nn.Linear(config.model_dim, config.model_dim, bias=False)
             self.out_norm = nn.RMSNorm(config.head_dim)
+            if self.delta:  # each token's write strength, beta_t in (0, 1)
+                self.beta_proj = nn.Linear(config.model_dim, h, bias=False)
         if config.value_residual:
             self.value_mix = nn.Parameter(torch.tensor(0.5))
         
@@ -211,7 +262,7 @@ class TransformerBlock(nn.Module):
         k = self.k_proj(x)
         v = self.v_proj(x)
         if self.recurrent:
-            return self.recurrent_forward(x, x_orig, q, k, v, v_first, cache)
+            return self.recurrent_forward(x, x_orig, q, k, v, v_first, cache, slot)
         # Reshape to (batch_size, seq_len, num_heads, head_dim)
         # then (batch_size, num_heads, seq_len, head_dim) for multi-head attention
         q = q.view(batch_size, seq_len, self.config.num_heads, self.config.head_dim).transpose(1, 2)
@@ -265,15 +316,19 @@ class TransformerBlock(nn.Module):
             return x + self.mlp_contract(self.mlp_expand(h) * F.silu(self.glu_gate(h)))
         return x + self.mlp_contract(F.relu(self.mlp_expand(h)) ** 2)
 
-    def recurrent_forward(self, x, x_orig, q, k, v, v_first, cache):
-        assert cache is None, "recurrent layers don't have a generation cache yet"
+    def recurrent_forward(self, x, x_orig, q, k, v, v_first, cache, slot):
         c = self.config
         batch_size, seq_len, model_dim = x.size()
         # The causal convolution as shifted multiply-adds, which compile fuses (cuDNN's depthwise kernel was ~14% of the
-        # step); tap j of self.conv's weight multiplies the input 3 - j positions back, as Conv1d with padding 3 does
+        # step); tap j of self.conv's weight multiplies the input 3 - j positions back, as Conv1d with padding 3 does.
+        # In generation, the inputs before this pass come from the cache instead of zeros
         qkv_in = torch.cat([q, k, v], dim=-1)
         taps = self.conv.weight.shape[-1]
-        padded = F.pad(qkv_in, (0, 0, taps - 1, 0))
+        if cache is not None:
+            padded = torch.cat([cache.convs[slot].to(qkv_in.dtype), qkv_in], dim=1)
+            lengths = cache.lengths
+        else:
+            padded = F.pad(qkv_in, (0, 0, taps - 1, 0))
         weight = self.conv.weight[:, 0].to(qkv_in.dtype)  # (channels, taps)
         qkv = sum(padded[:, j:j + seq_len] * weight[:, j] for j in range(taps))
         q, k, v = (F.silu(t).view(batch_size, seq_len, c.num_heads, c.head_dim).transpose(1, 2)
@@ -282,11 +337,36 @@ class TransformerBlock(nn.Module):
             v_first = v
         elif c.value_residual:
             v = self.value_mix * v + (1 - self.value_mix) * v_first
-        if c.qk_norm:
+        if self.delta:  # the delta rule needs unit-length keys; queries are normalized the same way
+            q, k = F.normalize(q, dim=-1), F.normalize(k, dim=-1)
+        elif c.qk_norm:
             q, k = self.q_norm(q), self.k_norm(k)
         q = q / math.sqrt(c.head_dim)  # with normalized keys, each update's size is bounded
-        log_decay = -self.A_log.exp() * F.softplus(self.decay_proj(x).float() + self.dt_bias)
-        out = self.out_norm(recurrent(q, k, v, log_decay.transpose(1, 2)))
+        log_decay = (-self.A_log.exp() * F.softplus(self.decay_proj(x).float() + self.dt_bias)).transpose(1, 2)
+        beta = torch.sigmoid(self.beta_proj(x).float()).transpose(1, 2) if self.delta else None
+        if cache is not None and lengths is not None:  # padding: decay 1 and a zero key leave the state as it was
+            real = torch.arange(seq_len, device=x.device)[None] < lengths[:, None]  # (batch, seq_len)
+            log_decay = log_decay * real[:, None]
+            k = k * real[:, None, :, None].to(k.dtype)
+        if cache is None:
+            out, _ = recurrent_chunked(q, k, v, log_decay, beta)
+        else:
+            state = cache.states[slot]
+            if seq_len == 1:  # a decode step: plain tensor ops, which a CUDA graph can capture
+                out, final = recurrent_steps(q, k, v, log_decay, beta, state)
+            else:
+                out, final = recurrent_chunked(q, k, v, log_decay, beta, state)
+            # Rows fed at the last position are empty or busy elsewhere (generate's convention), so they keep their state
+            keep = (cache.positions[:, -1] >= c.max_seq_len - 1)
+            state.copy_(torch.where(keep[:, None, None, None], state, final))
+            conv = cache.convs[slot]
+            if lengths is not None:  # the inputs at each row's last taps - 1 real positions (padded index = position + 3)
+                index = lengths[:, None] + torch.arange(taps - 1, device=x.device)[None]
+                recent = padded.gather(1, index[..., None].expand(-1, -1, padded.size(-1)))
+            else:
+                recent = padded[:, -(taps - 1):]
+            conv.copy_(torch.where(keep[:, None, None], conv, recent.to(conv.dtype)))
+        out = self.out_norm(out)
         out = out.transpose(1, 2).reshape(batch_size, seq_len, model_dim) * F.silu(self.out_gate(x))
         return self.mlp(self.attention_out_proj(out) + x_orig), v_first
 
@@ -360,23 +440,30 @@ class Transformer(nn.Module):
     def make_cache(self, batch_size: int, dtype: torch.dtype = torch.bfloat16, length: int = 0) -> KVCache:
         """A KV cache for batch_size rows of up to length tokens (max_seq_len by default)."""
         c = self.config
-        applications = c.num_layers + (c.loop_end - c.loop_start) * (c.num_loops - 1)
+        layers = list(self.transformer_layers)
+        if c.num_loops > 1:
+            layers = layers[:c.loop_start] + layers[c.loop_start:c.loop_end] * c.num_loops + layers[c.loop_end:]
         shape = (batch_size, c.num_kv_heads, length or c.max_seq_len, c.head_dim)
         device = self.rope_cos.device
-        return KVCache([torch.zeros(shape, dtype=dtype, device=device) for _ in range(applications)],
-                       [torch.zeros(shape, dtype=dtype, device=device) for _ in range(applications)])
+        attention = lambda: [torch.zeros(shape, dtype=dtype, device=device) if not l.recurrent else None for l in layers]
+        recurrent = lambda shape, dtype: [torch.zeros(shape, dtype=dtype, device=device) if l.recurrent else None
+                                          for l in layers]
+        return KVCache(attention(), attention(),
+                       recurrent((batch_size, c.num_heads, c.head_dim, c.head_dim), torch.float32),
+                       recurrent((batch_size, 3, 3 * c.model_dim), dtype))
 
     def forward(self, input_tokens: torch.Tensor, return_hidden: bool = False, cache: KVCache | None = None,
                 positions: torch.Tensor | None = None, select: torch.Tensor | None = None,
-                used: int | None = None) -> torch.Tensor:
+                used: int | None = None, lengths: torch.Tensor | None = None) -> torch.Tensor:
         """
         With a cache, positions (batch, seq_len) gives each token's position (below max_seq_len), and the keys and
-        values are added to the cache; used is passed to KVCache.start. select (batch,) picks one index along
+        values are added to the cache (recurrent layers update their state); used and lengths are passed to
+        KVCache.start. select (batch,) picks one index along
         seq_len per row, so only those logits are computed.
         """
         if cache is not None:
             assert self.config.bigram_rows == 0, "the bigram embedding needs the previous token, which a cache lacks"
-            cache.start(positions, used)
+            cache.start(positions, used, lengths)
             rope_cos, rope_sin = self.rope_cos[positions].unsqueeze(1), self.rope_sin[positions].unsqueeze(1)
         else:
             rope_cos, rope_sin = self.rope_cos, self.rope_sin

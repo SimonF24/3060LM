@@ -30,7 +30,6 @@ import pyarrow.parquet as pq
 from tokenizers import Tokenizer
 import torch
 
-from model import KVCache
 from pytool import PythonTool
 
 ROOT = Path(__file__).parent.parent
@@ -235,8 +234,6 @@ def generate(model, prompts: list[list[int]], max_new_tokens: int, temperature: 
     """
     if not prompts:
         return []
-    if any(getattr(layer, "recurrent", False) for layer in model.transformer_layers):
-        cache = False  # recurrent layers have no generation cache yet
     max_len = model.config.max_seq_len
     outputs = [None] * len(prompts)
     order = sorted(range(len(prompts)), key=lambda i: len(prompts[i]))
@@ -269,22 +266,27 @@ def generate(model, prompts: list[list[int]], max_new_tokens: int, temperature: 
     def refill(free: list[int]):
         """Prefills the next prompts into free slots and sets their logits."""
         new = [_Reply(i, prompts[i][-(max_len - 1):]) for i in [queue.pop() for _ in range(min(len(free), len(queue)))]]
-        rows = free[:len(new)]
-        width = max(len(r.seq) for r in new)
-        x = torch.full((len(new), width), PAD, dtype=torch.long)
-        for j, r in enumerate(new):
+        rows, replies = free[:len(new)], new
+        width = max(len(r.seq) for r in replies)
+        x = torch.full((len(replies), width), PAD, dtype=torch.long)
+        for j, r in enumerate(replies):
             x[j, :len(r.seq)] = torch.tensor(r.seq)
-        fresh = model.make_cache(len(new), length=width)
-        lengths = torch.tensor([len(r.seq) for r in new], device="cuda")
-        positions = torch.arange(width, device="cuda").expand(len(new), -1)
+        fresh = model.make_cache(len(replies), length=width)
+        lengths = torch.tensor([len(r.seq) for r in replies], device="cuda")
+        positions = torch.arange(width, device="cuda").expand(len(replies), -1)
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            prefill = model(x.cuda(), cache=fresh, positions=positions, select=lengths - 1, used=width)
+            # lengths: recurrent layers keep their state through each row's padding
+            prefill = model(x.cuda(), cache=fresh, positions=positions, select=lengths - 1, used=width, lengths=lengths)
         index = torch.tensor(rows, device="cuda")
         for slot in range(len(kv.keys)):
-            kv.keys[slot][index, :, :width] = fresh.keys[slot]
-            kv.values[slot][index, :, :width] = fresh.values[slot]
+            if kv.keys[slot] is not None:
+                kv.keys[slot][index, :, :width] = fresh.keys[slot]
+                kv.values[slot][index, :, :width] = fresh.values[slot]
+            if kv.states[slot] is not None:
+                kv.states[slot][index] = fresh.states[slot]
+                kv.convs[slot][index] = fresh.convs[slot]
         logits[index] = prefill[:, 0].float()
-        for row, r in zip(rows, new):
+        for row, r in zip(rows, replies):
             slots[row] = r
 
     refill(list(range(batch_size)))
@@ -326,7 +328,7 @@ def generate(model, prompts: list[list[int]], max_new_tokens: int, temperature: 
                 slots[j] = None
                 continue
             x = torch.tensor([r.seq[start:]], device="cuda")
-            row = KVCache([k[j:j + 1] for k in kv.keys], [v[j:j + 1] for v in kv.values])
+            row = kv.row(j)
             positions = torch.arange(start, len(r.seq), device="cuda")[None]
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 out = model(x, cache=row, positions=positions, select=torch.tensor([x.size(1) - 1], device="cuda"),

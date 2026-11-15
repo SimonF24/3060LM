@@ -51,7 +51,7 @@ class Config:
     logit_softcap: float = 0.0
     embed_skip: bool = False
     value_residual: bool = False
-    mixer: str = "attention"  # or "recurrent" (model.py)
+    mixer: str = "attention"  # or "recurrent" or "deltanet" (model.py)
     attention_layers: list = field(default_factory=list)  # with mixer=recurrent, the layers that keep attention
     bigram_rows: int = 0
     align_starts: bool = False  # start every training window at a document boundary
