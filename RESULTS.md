@@ -560,6 +560,35 @@ then 55.00 / 53.50 / 54.75%.
   +3.0, standard errors about 1.1 and 1.0), and better BPB on every val set except FineWeb-Edu's. Python files take
   python-edu BPB from 1.52 to 0.93 for 0.01 of the score, so code is cheap to add. Cosmopedia helps only its own val
   set. Our tokenizer was trained without code: 2.99 bytes per token on python-edu vs 4.42 on FineWeb-Edu.
+- **Measurement round (22):** the same checkpoints rescored with length-corrected multiple choice (`acc_norm`, per
+  byte; `acc_pmi`, relative to the option after just "Answer:") and BPB on a Wikipedia set from none of the mixes
+  (every 1,000th DPR passage, 3.4M tokens); then the downstream check (downstream.py) on three bases: a 548-step SFT
+  at 512 context on 100k TinyGSM solutions, the SQuAD reading demos that fit and 5k chat conversations, then GSM8K
+  and SVAMP with the Python tool and the SQuAD reading check (1,417 items).
+
+  | | Wikipedia BPB | Benchmarks: accuracy / acc_norm / acc_pmi mean | GSM8K | SVAMP | Reading | Chat val loss |
+  |---|---:|---:|---:|---:|---:|---:|
+  | long-704 (24 h) | 1.2744 | 40.77 / 40.53 / 40.27 | | | | |
+  | 19a | 1.4594 | 35.98 / 36.16 / 36.14 | 0.8% | 7.7% | 19.1% | 2.468 |
+  | 20a ClimbMix | 1.5268 | 37.42 / 37.81 / 38.02 | 1.1% | 7.1% | 17.8% | 2.402 |
+  | 20a seed 1338 | 1.5321 | 37.53 / 37.57 / 38.19 | | | | |
+  | 20b Cosmopedia | 1.4697 | 36.05 / 36.29 / 36.78 | | | | |
+  | 20c python-edu | 1.4718 | 36.14 / 35.99 / 36.64 | 1.6% | 8.6% | 22.9% | 2.406 |
+  | 21a recurrent | 1.4736 | 35.84 / 35.57 / 36.23 | | | | |
+  | 21b hybrid | 1.4676 | 35.84 / 35.62 / 36.51 | | | | |
+
+  Standard errors: GSM8K about 0.3, SVAMP 0.8-0.9, reading 1.0-1.1 points (sampling only; one SFT per base).
+  - Length correction moves ARC-Challenge from below chance (17-19%) to about chance (21-24% `acc_norm`), but the
+    ranking of the runs is the same under all three scores: ClimbMix is +1.4 to +1.9 points on both seeds.
+  - The Wikipedia set isn't neutral: it favors FineWeb-Edu, whose educational web text is closest to encyclopedia
+    prose. ClimbMix, which drops FineWeb-Edu, is 0.07 worse there. So no single BPB set judges mixes, and the
+    downstream check has to.
+  - Downstream, ClimbMix's benchmark gain doesn't carry over to math or reading (SVAMP -0.6, reading -1.3, both
+    within about one standard error), though it gives the lowest chat loss. Python files give the best math and
+    reading of the three: reading +3.8 points (about 2.5 standard errors), SVAMP +0.9, GSM8K +0.8, and chat loss
+    as good as ClimbMix's. Code helping reading fits it being text where exact lookup of earlier content pays.
+  - The first downstream attempt hung for 3.5 hours: the Python tool's multiprocessing workers re-imported the main
+    script (torch, fla) for about 7 s each, past the tool's timeout. The tool is now a small server process.
 - **21a-b (recurrent):** model.py's `mixer=recurrent` is a Mamba-2-style linear RNN (per-head data-dependent decay,
   short causal convolution, gated and normalized output) computed in 64-token chunks in plain PyTorch. Without a tuned
   kernel it trains at about 40k tok/s instead of 58k, so these runs train for 19a's 158M tokens (`token_budget_M`,
