@@ -1,0 +1,12 @@
+{"correct": 0.158, "abstain": 0.0, "wrong": 0.842, "n": 3000, "order": "first", "run": "ro-19a-first"}
+{"correct": 0.2553, "abstain": 0.0, "wrong": 0.7447, "n": 3000, "order": "last", "run": "ro-19a-last"}
+{"correct": 0.2557, "abstain": 0.0, "wrong": 0.7443, "n": 3000, "order": "both", "run": "ro-19a-both"}
+{"correct": 0.0893, "abstain": 0.0, "wrong": 0.9107, "n": 3000, "order": "first", "run": "ro-21a-first"}
+{"correct": 0.172, "abstain": 0.0, "wrong": 0.828, "n": 3000, "order": "last", "run": "ro-21a-last"}
+{"correct": 0.1637, "abstain": 0.0, "wrong": 0.8363, "n": 3000, "order": "both", "run": "ro-21a-both"}
+{"correct": 0.119, "abstain": 0.0, "wrong": 0.881, "n": 3000, "order": "first", "run": "ro-21b-first"}
+{"correct": 0.149, "abstain": 0.0, "wrong": 0.851, "n": 3000, "order": "last", "run": "ro-21b-last"}
+{"correct": 0.15, "abstain": 0.0, "wrong": 0.85, "n": 3000, "order": "both", "run": "ro-21b-both"}
+{"correct": 0.0983, "abstain": 0.0, "wrong": 0.9017, "n": 3000, "order": "first", "run": "ro-21c-first"}
+{"correct": 0.1573, "abstain": 0.0, "wrong": 0.8427, "n": 3000, "order": "last", "run": "ro-21c-last"}
+{"correct": 0.1667, "abstain": 0.0, "wrong": 0.8333, "n": 3000, "order": "both", "run": "ro-21c-both"}

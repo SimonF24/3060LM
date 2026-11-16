@@ -589,6 +589,53 @@ then 55.00 / 53.50 / 54.75%.
     as good as ClimbMix's. Code helping reading fits it being text where exact lookup of earlier content pays.
   - The first downstream attempt hung for 3.5 hours: the Python tool's multiprocessing workers re-imported the main
     script (torch, fla) for about 7 s each, past the tool's timeout. The tool is now a small server process.
+- **Mix round 2 and noise (23-24):** downstream checks on second base seeds, and three more mixes (45-minute
+  speedruns, all scored as in the measurement round).
+
+  | Base (training mix) | Benchmarks acc_norm mean | GSM8K | SVAMP | Reading | Chat val loss |
+  |---|---:|---:|---:|---:|---:|
+  | 19a (FineWeb-Edu 70, FineMath 30) | 36.16 | 0.8% | 7.7% | 19.1% | 2.468 |
+  | 20a ClimbMix 70, FineMath 30 | 37.81 | 1.1% | 7.1% | 17.8% | 2.402 |
+  | 20a seed 1338 | 37.57 | 1.3% | 6.7% | 15.7% | 2.417 |
+  | 20c FineWeb-Edu 60, FineMath 25, python-edu 15 | 35.99 | 1.6% | 8.6% | 22.9% | 2.406 |
+  | 20c seed 1338 | 35.25 | 1.6% | 8.9% | 14.8% | 2.418 |
+  | 20e FineWeb-Edu 45, FineMath 25, python-edu 30 | 35.48 | 1.7% | 8.6% | 18.1% | 2.430 |
+  | 23a FineWeb-Edu 30, ClimbMix 30, FineMath 25, python-edu 15 | 36.56 | 2.1% | 8.7% | 17.6% | 2.362 |
+  | 23b FineWeb-Edu 35, ClimbMix 35, FineMath 15, python-edu 15 | 36.23 | 1.1% | 7.6% | 22.1% | 2.363 |
+
+  - The reading check after a short SFT is dominated by base-seed noise: the same mix on two seeds gives 22.9% and
+    14.8% (python-edu) or 17.8% and 15.7% (ClimbMix). 20c's reading gain was noise. Reading can't rank mixes at this
+    scale without several seeds.
+  - SVAMP is steadier and shows code helping: 8.6-8.9% for the four mixes with python-edu and FineMath 25, against
+    6.7-7.7% without it. GSM8K is below 2.2% everywhere, too low to separate anything.
+  - ClimbMix's benchmark gain holds (+1.4 to +1.7 points on two seeds) and ClimbMix mixes give the lowest chat loss.
+    Python-edu costs a little on benchmarks (0.2-0.9 points).
+  - 23a, the combined mix, is the best all-round: lowest chat loss with 23b, the best GSM8K and SVAMP, benchmarks
+    between the two parents, and python-edu BPB 0.93 (19a: 1.52). FineMath at 15% (23b) is worse at math (SVAMP
+    7.6%, GSM8K 1.1%) than at 25%.
+
+- **Question order (24):** SQuAD reading with the passages and question in the user message: the question before the
+  passages, after them, or both. Each base gets the same reading SFT (42,752 items that fit at 512 in every order,
+  plus 5k chat conversations) for each order, scored on the same 3,000 validation items (standard error about 0.7).
+
+  | | Question first | Question last | Both |
+  |---|---:|---:|---:|
+  | 19a attention | 15.8% | 25.5% | 25.6% |
+  | 21a recurrent | 8.9% | 17.2% | 16.4% |
+  | 21b hybrid (2 of 12 attention) | 11.9% | 14.9% | 15.0% |
+  | 21c Gated DeltaNet | 9.8% | 15.7% | 16.7% |
+
+  - The expected recurrent effect, that knowing the question first helps an RNN decide what to keep, doesn't show at
+    this scale. Every architecture does much better with the question right before the answer, attention included
+    (+9.7 points), and asking it twice adds nothing over asking it last. These models find answers by matching the
+    question against the passages close to where they answer, not by carrying it through 400 tokens.
+  - The attention-recurrent gap stays at 8-10 points whatever the order, so it isn't an ordering problem.
+  - For the main model: the search format puts the question before the results. Restating the question after the
+    results, just before the answer, is a cheap change that this suggests could lift reading by several points.
+  - Gated DeltaNet at 158M tokens (85 min, 31.0k tok/s): weighted BPB 1.1956, between the simple recurrence (1.2022)
+    and the hybrid (1.1864); 10.6% on the earlier reading check. Recurrent models are slower than attention here
+    (31-40k tok/s vs 58k) and behind at equal tokens, so under the project's fixed time budgets they aren't
+    candidates for the next model.
 - **21a-b (recurrent):** model.py's `mixer=recurrent` is a Mamba-2-style linear RNN (per-head data-dependent decay,
   short causal convolution, gated and normalized output) computed in 64-token chunks in plain PyTorch. Without a tuned
   kernel it trains at about 40k tok/s instead of 58k, so these runs train for 19a's 158M tokens (`token_budget_M`,

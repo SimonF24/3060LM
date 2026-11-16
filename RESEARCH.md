@@ -59,6 +59,9 @@ seed before it's accepted.
 
 ### Post-training
 
+0. **Restate the question after the search results.** Every architecture read better with the question just before
+   the answer (attention 15.8% -> 25.5%, question-order test 24). Append it to the search tool's output, or have the
+   model restate it before answering, and compare on the reading check and TriviaQA/NQ.
 1. **Majority vote on math.** Sample 8 replies, run each, and answer with the most common result. Generation is fast
    enough now. Report it in its own column beside the greedy score.
 2. **More reading data.** 87,599 SQuAD questions give 37-39% extraction from a handed paragraph. The MRQA collection
@@ -80,7 +83,9 @@ seed before it's accepted.
 
 ### Recurrent models and exact recall
 
-Exploratory. Done so far: the linear RNN is 0.029 BPB behind attention at equal tokens and finds the SQuAD answer half
+Shelved (2026-11-16): at our context lengths recurrent models train at 31-40k tok/s against attention's 58k and are
+behind at equal tokens, so under the project's fixed time budgets they lose on every count. The question-order test
+is done (24 in RESULTS.md); what's below stays only as a record of the open ideas. Exploratory. Done so far: the linear RNN is 0.029 BPB behind attention at equal tokens and finds the SQuAD answer half
 as often (8.1% vs 15.8%), and a hybrid with 2 attention layers of 12 recovers about half of each gap (21a-b in
 RESULTS.md). Reading is already the main model's bottleneck, so only the hybrid has a path into it.
 
