@@ -46,7 +46,8 @@ QA = ARGS.get("qa", "0") == "1"  # search demonstrations for TriviaQA's and NQ's
 QA_CHUNK = 2_000  # questions per job
 QA_CHUNKS = int(ARGS.get("qa_chunks", -1))  # QA_CHUNK-question chunks per dataset to use; negative uses all
 QA_DEMOS = ARGS.get("qa_demos", "demos")  # data/qa/<qa_demos>_<name>.jsonl: "demos" (qa.py --demos) or "relabel"
-READING = ARGS.get("reading", "0") == "1"  # SQuAD reading demonstrations, from qa.py --reading
+READING = ARGS.get("reading", "0") == "1"
+READING_ORDER = ARGS.get("reading_order", "")  # first, last or both: the question-order test data (qa.py --reading_order)  # SQuAD reading demonstrations, from qa.py --reading
 TINYGSM_GROUPS = int(ARGS.get("tinygsm_groups", -1))  # 1,000-problem row groups per TinyGSM shard; negative uses all
 VAL_CONVERSATIONS = 2_000
 NGRAM = 10  # a training problem sharing this many consecutive words with a benchmark problem is dropped
@@ -87,6 +88,12 @@ def load_conversations(source: str, part: int) -> list[list[dict]]:
     One part of a source: a 1,000-row group of a smol-smoltalk file, or all of GSM8K's train split.
     Workers load their own parts, so no process holds all the text at once.
     """
+    if source == "reading_order":
+        from qa import order_message
+        with open(DEMOS / "reading_order_train.jsonl") as f:
+            lines = [line for i, line in enumerate(f) if part * QA_CHUNK <= i < (part + 1) * QA_CHUNK]
+        return [[{"role": "user", "content": order_message(d["question"], d["passages"], READING_ORDER)},
+                 {"role": "assistant", "content": f"#### {d['answers'][0]}"}] for d in map(json.loads, lines)]
     if source == "reading":
         with open(DEMOS / "reading_squad_train.jsonl") as f:
             lines = [line for i, line in enumerate(f) if part * QA_CHUNK <= i < (part + 1) * QA_CHUNK]
@@ -192,6 +199,9 @@ def main():
     if SMOLTALK_GROUPS >= 0:
         train_jobs = train_jobs[:SMOLTALK_GROUPS]
     train_jobs += [("gsm8k", 0)] * GSM8K_REPEATS
+    if READING_ORDER:
+        n = sum(1 for _ in open(DEMOS / "reading_order_train.jsonl"))
+        train_jobs += [("reading_order", part) for part in range(-(-n // QA_CHUNK))]
     if READING:
         n = sum(1 for _ in open(DEMOS / "reading_squad_train.jsonl"))
         train_jobs += [("reading", part) for part in range(-(-n // QA_CHUNK))]
@@ -208,7 +218,7 @@ def main():
 
     meta = {"seq_len": SEQ_LEN, "gsm8k_repeats": GSM8K_REPEATS, "calculator": CALCULATOR,
             "smoltalk_groups": SMOLTALK_GROUPS, "tinygsm_shards": TINYGSM_SHARDS, "tinygsm_groups": TINYGSM_GROUPS,
-            "qa": QA, "qa_demos": QA_DEMOS, "qa_chunks": QA_CHUNKS, "reading": READING}
+            "qa": QA, "qa_demos": QA_DEMOS, "qa_chunks": QA_CHUNKS, "reading": READING, "reading_order": READING_ORDER}
     for split, jobs in [("train", train_jobs), ("val", val_jobs)]:
         ids, mask, stats = pack(encode_all(jobs), seed=0)
         np.save(OUT / f"{split}_ids.npy", ids)

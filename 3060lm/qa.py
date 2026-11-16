@@ -14,6 +14,7 @@ search: accuracy when the right passage is in the results.
 Usage: python qa.py --recall [--limit=2000]   # how often BM25's top passages contain an answer
        python qa.py --demos                    # search demonstrations for the training questions, cached in data/qa
        python qa.py --reading                  # SQuAD reading demonstrations (train) and eval prefixes (validation)
+       python qa.py --reading_order            # question-order test data (see build_reading_order)
        python qa.py --relabel=<checkpoint> [--per_dataset=25000 --samples=0 --temperature=0.6]
            # abstention targets from the model's own sampled answers, in data/qa/relabel_<name>.jsonl
 """
@@ -141,6 +142,53 @@ def build_reading(chunk: int = 2_000):
                 for r in rows:
                     f.write(json.dumps(r) + "\n")
         print(f"squad {split}: {n:,} rows", flush=True)
+
+
+ORDERS = ("first", "last", "both")  # where the question goes relative to the passages
+
+
+def order_message(question: str, passages: str, order: str) -> str:
+    """The user message for the question-order test: the question before the passages, after them, or both."""
+    return {"first": f"{question}\n\n{passages}", "last": f"{passages}\n\n{question}",
+            "both": f"{question}\n\n{passages}\n\n{question}"}[order]
+
+
+def build_reading_order(fit: int = 512):
+    """
+    Writes data/qa/reading_order_<split>.jsonl from the SQuAD reading data: question, answers and the 3 passages, for
+    the items whose longest form (question in both places, plus the answer or a 32-token reply) fits in fit tokens, so
+    every order trains and is scored on the same items. A recurrent model has to keep what it read in its state; this
+    shows how much knowing the question first is worth, against attention.
+    """
+    from tokenizers import Tokenizer
+    from chat import TOKENIZER_PATH, prompt_ids
+    tokenizer = Tokenizer.from_file(str(TOKENIZER_PATH))
+    for split in ["train", "validation"]:
+        kept = 0
+        with open(DEMOS / f"reading_squad_{split}.jsonl") as f, open(DEMOS / f"reading_order_{split}.jsonl", "w") as out:
+            for line in f:
+                item = json.loads(line)
+                passages = item["prefix"].split("\n", 1)[1].rstrip("\n")
+                ids = prompt_ids(tokenizer, [{"role": "user", "content": order_message(item["question"], passages, "both")}])
+                reply = len(tokenizer.encode(f"#### {item['answers'][0]}").ids) + 1 if split == "train" else 32
+                if len(ids) + reply <= fit:
+                    out.write(json.dumps({"question": item["question"], "answers": item["answers"],
+                                          "passages": passages}) + "\n")
+                    kept += 1
+        print(f"reading order {split}: {kept:,} items fit in {fit}", flush=True)
+
+
+def evaluate_reading_order(model, tokenizer, order: str, limit: int = 2000) -> dict:
+    """Greedy answers to the first limit validation items of build_reading_order, with the question placed by order."""
+    from chat import generate, prompt_ids
+    with open(DEMOS / "reading_order_validation.jsonl") as f:
+        items = [json.loads(line) for _, line in zip(range(limit), f)]
+    prompts = [prompt_ids(tokenizer, [{"role": "user", "content": order_message(i["question"], i["passages"], order)}])
+               for i in items]
+    replies = [tokenizer.decode(r) for r in generate(model, prompts, 32, tokenizer=tokenizer)]
+    outcomes = [grade(r, i["answers"]) for r, i in zip(replies, items)]
+    n = len(items)
+    return {**{k: round(outcomes.count(k) / n, 4) for k in REWARDS}, "n": n, "order": order}
 
 
 def _demos(job: tuple[str, int, int]) -> list[dict]:
@@ -311,6 +359,8 @@ if __name__ == "__main__":
         build_demos()
     if "reading" in args:
         build_reading()
+    if "reading_order" in args:
+        build_reading_order()
     if "relabel" in args:
         relabel(args["relabel"], int(args.get("per_dataset", 25_000)), int(args.get("samples", 0)),
                 float(args.get("temperature", 0.6)), args.get("out", "relabel"))
