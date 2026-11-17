@@ -4,43 +4,38 @@ The plan and the ideas behind it. Measured scores are in [RESULTS.md](RESULTS.md
 
 ## Backlog
 
-From a review of the repo on 2026-11-15. Sections are in the order they should be done: the measurement items change
-how every later comparison is read, and the base model items decide the third model's 24-hour run.
+Two lists, judged differently:
+- **Practical:** changes that could improve the next model under the project's fixed budgets of 24 hours of
+  pretraining and 24 hours of post-training. Judged at equal time. In the order they should be done.
+- **Research ideas:** questions that are interesting whether or not they win at equal time on this GPU. Judged at
+  equal tokens, and on the ability each one tests (recall, planning). Expected to lose to the main line. Run them when
+  the GPU is otherwise idle, or when one is chosen on purpose.
+
+## Practical
+
+Measurement items 1-3 of the 2026-11-15 review and the tokenizer and mix steps of the third model are done (22-26 in
+RESULTS.md).
 
 ### Measurement
 
-1. **A downstream check for pretraining changes.** BPB gains haven't shown up in the benchmarks at 45 minutes (12b),
-   and the ClimbMix decision rested on +1.5 points with standard errors near 1. The recall check (21a-b) already has
-   the pattern: speedrun base, a short SFT, then a task eval. Add a TinyGSM slice to that SFT and report GSM8K, SVAMP
-   and SQuAD reading for each candidate base, next to its BPB.
-2. **Multiple-choice scoring without the length bias.** Summed log-probability favors short options, and ARC-Challenge
-   scores below chance. Report log-probability per byte of the option as the main score (lm-eval's `acc_norm`, so the
-   numbers stay comparable with published small models), and log p(option | question) - log p(option | "Answer:") as
-   an extra column. Rescore long-704 and 19a to see how much the standard errors and rankings change.
-3. **A neutral BPB set.** Held-out text from none of the training sources, so data mixes can be compared without the
-   FineWeb-Edu val set favoring mixes that train on FineWeb-Edu.
-4. **Risk-coverage curve for QA.** QA RL only moved the answering threshold. On rl-v2, measure whether the answer's
+1. **Risk-coverage curve for QA.** QA RL only moved the answering threshold. On rl-v2, measure whether the answer's
    log-probability, or agreement among 8 samples, separates right answers from wrong ones. If it does, abstention
    becomes a threshold set at inference with no training, and the curve replaces the single +1 / 0 / -1 score.
 
 ### Base model for the third model
 
-1. **Retrain the tokenizer with code and ClimbMix.** The current one gets 2.99 bytes per token on python-edu against
-   4.42 on FineWeb-Edu, and the math tool is Python. Keep one token per digit. This is the first step of the third
-   model, not a quick change: every pretraining and SFT set is re-tokenized, and 19a needs a rerun as the new baseline,
-   since only BPB compares across tokenizers.
-2. **Training mix:** ClimbMix, FineMath and python-edu. FineMath's 30% share was never varied; test 15% and 30% with
-   the downstream check, since its purpose is math after SFT.
-3. **Longer context and task-like data at the end (mid-training).** Pretraining stops at 512, SFT then has to teach
+Tokenizer v2 and mix 23a (FineWeb-Edu 30, ClimbMix 30, FineMath 25, python-edu 15) are chosen.
+
+1. **Model size from 3-hour runs** of 12×512, 16×640 and 16×704 with the full schedule (27-28, running). The 24-hour
+   run at 22 tokens per parameter was never compared with another size, and 45 minutes can't settle it.
+2. **Longer context and task-like data at the end (mid-training).** Pretraining stops at 512, SFT then has to teach
    RoPE positions up to 1024, and search results are long. Train the last 15-20% at 1024 on a higher-quality mix
    that includes task-like text: TinyGSM solutions, reading passages with questions, some chat, and the best-scored
    web text. Post-training gains came mostly from data the base had never seen (TinyGSM, SQuAD), and larger open models
    get much of their gain from this stage. Compare on the downstream check. The sequence schedule that tied (10c,
    11c, 12a) only went from 128 up to 512.
-4. **Untied embeddings with their own learning rates.** 05c untied them at one shared LR and lost. nanochat gives the
+3. **Untied embeddings with their own learning rates.** 05c untied them at one shared LR and lost. nanochat gives the
    embedding a much higher LR than the output head. Sampled softmax also makes a separate head cheaper than it was.
-5. **Model size from 3-4 hour runs** of 12×512, 16×640 and 16×704 with the full schedule. The 24-hour run at 22 tokens
-   per parameter was never compared with another size, and 45 minutes can't settle it.
 
 ### Speedrun ideas
 
@@ -49,7 +44,7 @@ seed before it's accepted.
 
 | Idea | Why try it | Source |
 |---|---|---|
-| Multi-token prediction | Extra training signal per token | NanoGPT speedrun #53 |
+| Multi-token prediction | Extra training signal per token, and a little pressure to plan beyond the next token. Gloeckle et al. (2024) found it hurt models under about 1B parameters, so expect a loss at our size | NanoGPT speedrun #53 |
 | Polar Express coefficients and NorMuon | Small changes to BatchedMuon's orthogonalization and update scaling. Recalled from the speedrun's later records, so check its record table first | NanoGPT speedrun |
 | Batches loaded on a background thread | get_batch takes 9.7 ms of a 269 ms micro-batch at 16×704 | Our profile |
 | Fused full-softmax loss | The head and loss cost 90 ms per micro-batch in the last 15%, on a materialized fp32 copy of the logits | Our profile |
@@ -77,40 +72,73 @@ seed before it's accepted.
    parameters with all 12.3M problems (recalled, not re-read; its models were pretrained on code, and its headline
    results pair the generator with a separate verifier, so check which setup the 125M figure is before relying on
    it). 41% is probably not this size's limit either way.
+6. **Bidirectional prompt attention in SFT (prefix-LM).** Let prompt tokens attend to each other in both directions,
+   so the passage is read knowing the question, and keep generation causal. A mask change, applied in SFT only, on a
+   base pretrained causally. Test on SQuAD reading with the question first and last, and on GSM8K. Cheap enough to
+   belong here; the full version with a matching pretraining objective is under research ideas.
 
-### Recurrent models and exact recall
+**Low priority:** a quality curriculum (order FineWeb-Edu by its edu score, or save the top scores for the warmdown).
+Needs re-tokenizing with scores, and mix annealing alone tied (17a).
 
-Shelved (2026-11-16): at our context lengths recurrent models train at 31-40k tok/s against attention's 58k and are
-behind at equal tokens, so under the project's fixed time budgets they lose on every count. The question-order test
-is done (24 in RESULTS.md); what's below stays only as a record of the open ideas. Exploratory. Done so far: the linear RNN is 0.029 BPB behind attention at equal tokens and finds the SQuAD answer half
-as often (8.1% vs 15.8%), and a hybrid with 2 attention layers of 12 recovers about half of each gap (21a-b in
-RESULTS.md). Reading is already the main model's bottleneck, so only the hybrid has a path into it.
+## Research ideas
 
-1. **Gated DeltaNet.** `mixer=deltanet` is implemented with a generation cache but hasn't had a run. Same comparison
-   as 21a: BPB at 158M tokens, then the recall check.
-2. **Question order.** Reading SFT and the reading check with the question before the passages (as now), after them,
-   and in both places, for 19a, 21a, 21b and a DeltaNet run. Recurrent models are reported to recall much better when
-   they know the question before reading; the gap we measured is with the question already first, so this shows how
-   much ordering is worth here. About 30 minutes plus the DeltaNet pretraining run.
-3. **A reread tool.** `>>> reread("phrase")` feeds back the earlier sentence containing the phrase, so the RNN can pull
+The motivation: a decoder-only transformer attends over every earlier token for each new one (cached, but still O(n)
+work per token and a hard context limit), has no representation of a plan for the whole answer until it writes
+thinking tokens, and is trained only on the next token. Recursion addresses these, over tokens (a carried state
+instead of attention) or over depth (refining a latent answer before writing it). The cost is the recall limit of a
+fixed-size state, and speed on this GPU at our context lengths, where attention is only about 10% of forward FLOPs.
+
+### Recurrent state and exact recall
+
+Done so far (21a-b, 24 in RESULTS.md): at equal tokens the linear RNN is 0.029 BPB behind attention, and SQuAD recall
+after a short SFT is attention 15.8%, hybrid (2 attention layers of 12) 11.6%, Gated DeltaNet 10.6%, linear RNN 8.1%.
+Every architecture reads better with the question after the passages. The recurrent mixers train at 31-40k tok/s
+against attention's 58k. The code (`mixer=recurrent|deltanet`, `attention_layers`, a generation cache) is in model.py.
+
+1. **A large state with sparse updates (slot-routed DeltaNet).** Split each head's state into many memory matrices,
+   and let a router pick the top 1-2 for each token to update, while reads draw on all of them (or the routed ones).
+   Total state grows several times at about the same cost per token, which pushes back the recall limit of a fixed
+   state without removing it. Built on the DeltaNet code. Compare with plain DeltaNet and attention at equal tokens,
+   on BPB and SQuAD reading with both question orders. Related: Mixture-of-Memories (2025), and earlier Neural Turing
+   Machines, DNCs and Sparse Access Memory.
+2. **A reread tool.** `>>> reread("phrase")` feeds back the earlier sentence containing the phrase, so the RNN can pull
    exact text into its state after it knows the question, the way search pulls in Wikipedia. Demonstrations come from
    SQuAD, where the answer's sentence is known. Recurrent models are known to recall much better when shown the context
-   twice, so a targeted reread should help.
-4. **Bidirectional reading.** A prefix model reads the prompt in both directions, so the passage is processed knowing
-   the question, and generates left to right. Needs a matching pretraining objective (random prefix/continuation
-   splits), so it comes after 3.
+   twice, so a targeted reread should help. With 1, this is the full alternative to attention: a recurrent state by
+   default and exact lookup only when asked for.
+3. **Bidirectional pretraining.** The full version of practical post-training item 6: pretrain with random
+   prefix/continuation splits, prefix read in both directions. The prefix tokens get no next-token loss, so it learns
+   less per GPU-hour.
 
-**Vision (later, on model 3's base):** a small VLM by the LLaVA recipe. A frozen pretrained encoder (SigLIP-B, about
+### Planning beyond the next token
+
+4. **Recurrent depth.** A shared middle block run a variable number of times, so the model refines a latent state
+   about the answer before writing each token, without thinking tokens. Recurrent-depth models (Geiping et al., 2025)
+   train with a random iteration count and scale it up at test time; HRM and TRM, recursive networks of a few million
+   parameters, do well on Sudoku, mazes and ARC this way, though they aren't language models. Our looped layers lost in
+   pretraining at a fixed loop count (07d, 07e), so the test is whether extra iterations at test time help math: SFT,
+   then GSM8K and SVAMP at several iteration counts, and RL, where more computation per token might pay. Works with
+   either mixer.
+
+Multi-token prediction is the cheap version of this and sits with the speedrun ideas.
+
+### Shelved
+
+- **Encoder-decoder pretraining.** The decoder still cross-attends to every encoder position for each output token;
+  decoding from a single context vector is the pre-2015 sequence-to-sequence design, whose bottleneck attention
+  removed. What an encoder adds is bidirectional reading of the input, which items 6 and 3 test more cheaply.
+  Pretraining documents have no input/output split, and chat with tool output mid-answer blurs it.
+- **Diffusion language models (LLaDA and others).** They generate and revise the whole answer in parallel, but need
+  noticeably more training compute than autoregressive models to reach the same quality.
+
+## Vision
+
+Later, on model 3's base: a small VLM by the LLaVA recipe. A frozen pretrained encoder (SigLIP-B, about
 90M parameters) with its image features computed once and pooled to about 64 tokens per image, a projector trained on
 captions, then visual instruction SFT of projector and LM. Training an encoder from scratch is out of reach on one GPU;
 SmolVLM-256M (a 93M encoder with a 135M LM) shows the size can caption and answer simple visual questions. Expect weak
 OCR and counting. About 6-8 GPU-hours and 30-50 GB of images (ask before downloading). Evals: VQAv2, ScienceQA-IMG,
 ChartQA. The borrowed encoder must be stated plainly, as TinyGSM's generated data is.
-
-**Low priority:**
-- **Quality curriculum:** order FineWeb-Edu by its edu score, or save the top scores for the warmdown. Needs re-tokenizing with scores, and mix annealing alone tied (17a).
-- **Linear attention and SSMs for speed:** attention itself is only about 10% of forward FLOPs at 512 context, and lookup precision matters for search. Worth another look if contexts grow well beyond 512, likely as a hybrid.
-- **Test-time looping:** looped layers lost in pretraining (07d, 07e). Could still be tested for RL, where more thinking per token might help.
 
 ## Long-Run Plan
 
