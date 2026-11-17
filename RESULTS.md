@@ -651,6 +651,22 @@ then 55.00 / 53.50 / 54.75%.
   often (TriviaQA wrong 6.4% -> 14.9%). The main format already has the question just before the results in the
   search call, and in the question-order test the gain came from where the question sits in the prompt, not from the
   model copying it out. Dropped.
+- **Model size (27-28):** the three candidate shapes for the third model, 3 hours each with the full schedule,
+  tokenizer v2 and mix 23a (one seed each):
+
+  | | Parameters | tok/s | Tokens | Weighted BPB | FineMath | python-edu | Wikipedia | acc_norm mean |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|
+  | 28a 12×512 | 48M | 59.5k | 643M | 1.1063 | 1.0043 | 0.8141 | 1.4027 | 38.48 |
+  | 28b 16×640 | 84M | 34.5k | 372M | **1.1041** | **1.0028** | 0.8152 | **1.3987** | 38.43 |
+  | 27a 16×704 | 101M | 27.8k | 300M | 1.1118 | 1.0113 | 0.8240 | 1.4068 | 39.30 |
+
+  acc_norm (hellaswag / piqa / arc-e / arc-c): 29.0 / 60.4 / 42.3 / 22.2, 28.8 / 60.0 / 42.3 / 22.7 and 28.5 / 61.3 /
+  42.8 / 24.6; standard errors are 0.5-1.2 points, so the benchmarks don't separate the sizes. At 3 hours 16×640 is
+  best by 0.0022 over 12×512 (inside single-seed noise) and 16×704 is 0.0077 behind. A 24-hour run has 8 times the
+  compute, which moves the best size up, so 12×512 is already ruled out: it ties at 3 hours and gets relatively worse
+  with time. 16×640 gets about 3.0B tokens in 24 hours (16×704: 2.4B), which takes ClimbMix, FineMath and python-edu
+  slightly past one epoch on the tokenized-v2 data (835M, 623M and 383M tokens). Train loss curves are too noisy at
+  matched time fractions to show where 640 and 704 would cross.
 - **Tokenizer v2 (26):** stem32k-v2 is trained like stem32k (32k BPE, one token per digit, the same special tokens)
   but on FineWeb-Edu, FineMath, ClimbMix and python-edu: 3.54 bytes per token on python-edu instead of 3.04, and
   within 1.5% elsewhere. The combined mix 23a on each tokenizer, three seeds each (45 minutes; the downstream SFT data
