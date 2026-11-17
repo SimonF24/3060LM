@@ -26,12 +26,11 @@ import time
 
 import numpy as np
 import pyarrow.parquet as pq
-from tokenizers import Tokenizer
 import torch
 import torch.nn.functional as F
 from torch.utils.tensorboard import SummaryWriter
 
-from chat import END, GSM8K_DIR, PAD, TOKENIZER_PATH, evaluate_math, extract_number, generate, prompt_ids
+from chat import END, GSM8K_DIR, PAD, evaluate_math, extract_number, generate, model_tokenizer, prompt_ids
 from model import Transformer, TransformerConfig, cap_gpu_memory
 from qa import REWARDS, evaluate_qa, grade, load_questions
 from train import build_optimizers, parse_args, stage_value
@@ -135,12 +134,11 @@ def main():
     run_dir = ROOT / "training_runs" / cfg.name
     run_dir.mkdir(parents=True, exist_ok=True)
     writer = SummaryWriter(log_dir=str(run_dir))
-    tokenizer = Tokenizer.from_file(str(TOKENIZER_PATH))
-
     ckpt = torch.load(cfg.init, map_location="cuda")
     model_cfg = TransformerConfig(**{k: v for k, v in ckpt["model_config"].items() if k != "head_dim"})
     model = Transformer(model_cfg).cuda()
     model.load_state_dict(ckpt["model"])
+    tokenizer = model_tokenizer(model)
     print(f"{cfg.name}: {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M parameters from {cfg.init}")
     optimizers = build_optimizers(model, cfg)
     reference = None

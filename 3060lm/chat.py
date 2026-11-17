@@ -33,7 +33,13 @@ import torch
 from pytool import PythonTool
 
 ROOT = Path(__file__).parent.parent
-TOKENIZER_PATH = ROOT / "tokenizer/stem32k.json"
+TOKENIZER_PATH = ROOT / "tokenizer/stem32k.json"  # the default; a model's own is model_tokenizer(model)
+
+
+def model_tokenizer(model) -> Tokenizer:
+    """The tokenizer a model was trained with (its config's tokenizer; checkpoints from before it was stored used
+    stem32k)."""
+    return Tokenizer.from_file(str(ROOT / model.config.tokenizer))
 GSM8K_DIR = ROOT / "data/raw/gsm8k/main"
 SVAMP_DIR = ROOT / "data/raw/svamp/data"
 BOS, PAD, END = 0, 1, 3  # <|endoftext|>, <pad>, <|im_end|>
@@ -427,9 +433,9 @@ def pass_at_k(model, tokenizer, benchmark: str, k: int, limit: int = 0, temperat
 
 def main():
     from evaluate import load_model
-    tokenizer = Tokenizer.from_file(str(TOKENIZER_PATH))
     checkpoint_path = sys.argv[1]
     model = load_model(checkpoint_path)
+    tokenizer = model_tokenizer(model)
     benchmarks = [b for b in BENCHMARKS if f"--{b}" in sys.argv]
     if benchmarks:
         record = {"checkpoint": str(Path(checkpoint_path).resolve().relative_to(ROOT))}

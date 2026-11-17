@@ -29,6 +29,11 @@ VOCAB_SIZE = int(next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith(
 TOKENIZER_PATH = ROOT / f"tokenizer/stem{VOCAB_SIZE // 1024}k.json"
 # Pass --tokenizer=<path under the repo root> to tokenize with an existing tokenizer, such as a distillation teacher's
 TOKENIZER_PATH = ROOT / next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--tokenizer=")), TOKENIZER_PATH)
+# Pass --train_tokenizer=<name> --tokenizer_sources=a,b,... to train tokenizer/<name>.json on those sources' samples
+# (from SOURCES or CANDIDATES) and stop; tokenize with it afterwards through --tokenizer
+TRAIN_TOKENIZER = next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--train_tokenizer=")), None)
+TOKENIZER_SOURCES = next((a.split("=", 1)[1].split(",") for a in sys.argv[1:] if a.startswith("--tokenizer_sources=")),
+                         None)
 
 SOURCES = {
     "fineweb-edu": sorted((RAW / "fineweb-edu/sample/10BT").glob("*.parquet")),
@@ -41,6 +46,13 @@ CANDIDATES = {  # data comparison sources (download_data.py --candidates), token
 }
 # Pass --sources=a,b to tokenize only those sources (from SOURCES or CANDIDATES), keeping what's already in OUT
 SELECTED = next((a.split("=", 1)[1].split(",") for a in sys.argv[1:] if a.startswith("--sources=")), None)
+# Pass --max_files=name:n,... to tokenize only a source's first n files, so a run's data takes only the disk it needs
+MAX_FILES = dict((kv.split(":")[0], int(kv.split(":")[1])) for a in sys.argv[1:] if a.startswith("--max_files=")
+                 for kv in a.split("=", 1)[1].split(","))
+for _name, _limit in MAX_FILES.items():
+    for _table in (SOURCES, CANDIDATES):
+        if _name in _table:
+            _table[_name] = _table[_name][:_limit]
 if "--speedrun-shards" in sys.argv:  # only the shards speedruns use, even if more have been downloaded
     SOURCES = {"fineweb-edu": SOURCES["fineweb-edu"][:1], "finemath": SOURCES["finemath"][:2]}
 TOKENIZER_SAMPLE_BYTES = 400_000_000  # per source, keeps tokenizer training RAM modest
@@ -62,9 +74,12 @@ def iter_docs(files):
             yield from batch.column(0).to_pylist()
 
 
-def train_tokenizer():
+def train_tokenizer(sources: dict | None = None, path: Path | None = None):
+    sources = sources or SOURCES
+    path = path or TOKENIZER_PATH
+
     def sample():
-        for files in SOURCES.values():
+        for files in sources.values():
             n = 0
             for doc in iter_docs(files):
                 yield doc
@@ -82,8 +97,8 @@ def train_tokenizer():
                                   initial_alphabet=pre_tokenizers.ByteLevel.alphabet(),
                                   show_progress=True)
     tok.train_from_iterator(sample(), trainer=trainer)
-    TOKENIZER_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tok.save(str(TOKENIZER_PATH))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tok.save(str(path))
 
 
 _tok = None
@@ -153,6 +168,10 @@ def neutral_val(stride: int = 1000):
 
 
 if __name__ == "__main__":
+    if TRAIN_TOKENIZER:
+        everything = {**SOURCES, **CANDIDATES}
+        train_tokenizer({n: everything[n] for n in TOKENIZER_SOURCES}, ROOT / f"tokenizer/{TRAIN_TOKENIZER}.json")
+        sys.exit()
     if "--neutral" in sys.argv:  # only the neutral val set
         neutral_val()
         sys.exit()

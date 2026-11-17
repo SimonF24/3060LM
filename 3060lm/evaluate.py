@@ -19,7 +19,6 @@ import time
 
 from huggingface_hub import hf_hub_download
 import pyarrow.parquet as pq
-from tokenizers import Tokenizer
 import torch
 import torch.nn.functional as F
 
@@ -27,7 +26,6 @@ from model import Transformer, TransformerConfig, cap_gpu_memory
 
 ROOT = Path(__file__).parent.parent
 BENCHMARK_DIR = ROOT / "data/benchmarks"
-TOKENIZER_PATH = ROOT / "tokenizer/stem32k.json"
 BOS_ID = 0  # <|endoftext|>, which also starts every training document
 BATCH_SIZE = 64
 
@@ -153,14 +151,16 @@ def load_model(checkpoint_path: str):
 
 
 if __name__ == "__main__":
-    tokenizer = Tokenizer.from_file(str(TOKENIZER_PATH))
+    from chat import model_tokenizer
     for checkpoint_path in [a for a in sys.argv[1:] if not a.startswith("--")]:
         model = load_model(checkpoint_path)
+        tokenizer = model_tokenizer(model)
         result = {"checkpoint": str(Path(checkpoint_path).resolve().relative_to(ROOT))}
         t0 = time.perf_counter()
         if "--bpb" in sys.argv:
             from train import Config, evaluate_bpb
-            cfg = Config()
+            from train import TOKENIZED
+            cfg = Config(data_dir=str(TOKENIZED[model.config.tokenizer]))
             sources = sorted(p.parent.name for p in Path(cfg.data_dir).glob("*/val.bin"))
             cfg.eval_also = [s for s in sources if s not in cfg.mix]
             result["val_bpb"] = {k: round(v, 4) for k, v in evaluate_bpb(model, cfg).items()}

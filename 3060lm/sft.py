@@ -17,12 +17,11 @@ from pathlib import Path
 import time
 
 import numpy as np
-from tokenizers import Tokenizer
 import torch
 import torch.nn.functional as F
 from torch.utils.tensorboard import SummaryWriter
 
-from chat import TOKENIZER_PATH, evaluate_math
+from chat import evaluate_math, model_tokenizer
 from qa import evaluate_qa
 from model import Transformer, TransformerConfig, cap_gpu_memory
 from train import build_optimizers, parse_args
@@ -172,7 +171,7 @@ def main():
     t0 = time.perf_counter()
     result = {"name": cfg.name, "init": cfg.init, "val_loss_before": round(initial_val, 4),
               "val_loss": round(final_val, 4)}
-    tokenizer = Tokenizer.from_file(str(TOKENIZER_PATH))
+    tokenizer = model_tokenizer(model)
     for benchmark in filter(None, cfg.benchmarks.split(",")):
         if benchmark in ("triviaqa", "nq"):
             scores = evaluate_qa(model, tokenizer, benchmark, limit=cfg.benchmark_limit or (2000 if benchmark == "triviaqa" else 0))

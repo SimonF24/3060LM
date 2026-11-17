@@ -39,6 +39,7 @@ class TransformerConfig:
     num_loops: int = 1
     # "attention"; "recurrent", a linear RNN in place of attention (see recurrent_mix); or "deltanet", a Gated DeltaNet
     # (see recurrent_steps). The recurrent mixers keep attention in attention_layers
+    tokenizer: str = "tokenizer/stem32k.json"  # the tokenizer the model was trained with, relative to the repo root
     mixer: str = "attention"
     attention_layers: list = field(default_factory=list)
     

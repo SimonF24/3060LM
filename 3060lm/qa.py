@@ -15,6 +15,7 @@ Usage: python qa.py --recall [--limit=2000]   # how often BM25's top passages co
        python qa.py --demos                    # search demonstrations for the training questions, cached in data/qa
        python qa.py --reading                  # SQuAD reading demonstrations (train) and eval prefixes (validation)
        python qa.py --reading_order            # question-order test data (see build_reading_order)
+       python qa.py --restate                  # restated-question test data (see build_restate)
        python qa.py --relabel=<checkpoint> [--per_dataset=25000 --samples=0 --temperature=0.6]
            # abstention targets from the model's own sampled answers, in data/qa/relabel_<name>.jsonl
 """
@@ -191,6 +192,34 @@ def evaluate_reading_order(model, tokenizer, order: str, limit: int = 2000) -> d
     return {**{k: round(outcomes.count(k) / n, 4) for k in REWARDS}, "n": n, "order": order}
 
 
+def restate(reply: str, question: str) -> str:
+    """A search reply with the question written out again after the results, just before '####'."""
+    head, answer = reply.rsplit("####", 1)
+    return f"{head}Question: {question}\n####{answer}"
+
+
+def build_restate(reading: int = 40_000, qa_each: int = 10_000):
+    """
+    Writes data/qa/restate_{plain,restated}.jsonl, conversations for the restated-question test: the first reading
+    demonstrations and the first relabelled TriviaQA and NQ searches (qa.py --relabel), with the replies as they are
+    or with the question restated before the answer. The question-order test (24) found every model reads better with
+    the question just before the answer; this tries it in the main model's own search format.
+    """
+    items = []
+    with open(DEMOS / "reading_squad_train.jsonl") as f:
+        items += [(d["question"], d["reply"]) for d in map(json.loads, (line for _, line in zip(range(reading), f)))]
+    for name in ["triviaqa", "nq"]:
+        with open(DEMOS / f"relabel_{name}.jsonl") as f:
+            items += [(d["question"], d["reply"]) for d in map(json.loads, (line for _, line in zip(range(qa_each), f)))]
+    for variant in ["plain", "restated"]:
+        with open(DEMOS / f"restate_{variant}.jsonl", "w") as out:
+            for question, reply in items:
+                reply = restate(reply, question) if variant == "restated" else reply
+                out.write(json.dumps({"messages": [{"role": "user", "content": question},
+                                                   {"role": "assistant", "content": reply}]}) + "\n")
+    print(f"restate test: {len(items):,} conversations per variant", flush=True)
+
+
 def _demos(job: tuple[str, int, int]) -> list[dict]:
     from search import search_tool
     name, start, stop = job
@@ -226,10 +255,10 @@ def relabel(checkpoint: str, per_dataset: int, samples: int = 0, temperature: fl
     import time
     import numpy as np
     from tokenizers import Tokenizer
-    from chat import TOKENIZER_PATH, generate, prompt_ids
+    from chat import generate, model_tokenizer, prompt_ids
     from evaluate import load_model
-    tokenizer = Tokenizer.from_file(str(TOKENIZER_PATH))
     model = load_model(checkpoint)
+    tokenizer = model_tokenizer(model)
     for name in ["triviaqa", "nq"]:
         questions = load_questions(name, "train")
         picked = np.random.default_rng(0).permutation(len(questions))[:per_dataset]
@@ -359,6 +388,8 @@ if __name__ == "__main__":
         build_demos()
     if "reading" in args:
         build_reading()
+    if "restate" in args:
+        build_restate()
     if "reading_order" in args:
         build_reading_order()
     if "relabel" in args:

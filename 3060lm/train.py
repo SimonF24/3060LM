@@ -22,6 +22,8 @@ from torch.utils.tensorboard import SummaryWriter
 from model import Transformer, TransformerConfig, cap_gpu_memory
 
 ROOT = Path(__file__).parent.parent
+# The pretraining data tokenized with each tokenizer, for scoring a checkpoint on val text in its own tokens
+TOKENIZED = {"tokenizer/stem32k.json": ROOT / "data/tokenized", "tokenizer/stem32k-v2.json": ROOT / "data/tokenized-v2"}
 
 
 @dataclass
@@ -51,6 +53,7 @@ class Config:
     logit_softcap: float = 0.0
     embed_skip: bool = False
     value_residual: bool = False
+    tokenizer: str = "tokenizer/stem32k.json"  # the one data_dir was tokenized with; stored in the model's config
     mixer: str = "attention"  # or "recurrent" or "deltanet" (model.py)
     attention_layers: list = field(default_factory=list)  # with mixer=recurrent, the layers that keep attention
     bigram_rows: int = 0
@@ -309,7 +312,8 @@ def main():
                                   mlp_dim=cfg.mlp_dim, embed_dim=cfg.embed_dim, loop_start=cfg.loop_start,
                                   loop_end=cfg.loop_end, num_loops=cfg.num_loops,
                                   logit_softcap=cfg.logit_softcap, embed_skip=cfg.embed_skip, value_residual=cfg.value_residual,
-                                  bigram_rows=cfg.bigram_rows, mixer=cfg.mixer, attention_layers=cfg.attention_layers)
+                                  bigram_rows=cfg.bigram_rows, mixer=cfg.mixer, attention_layers=cfg.attention_layers,
+                                  tokenizer=cfg.tokenizer)
     model = Transformer(model_cfg).cuda()
     n_params = sum(p.numel() for p in model.parameters())
     print(f"{cfg.name}: {n_params / 1e6:.1f}M parameters")

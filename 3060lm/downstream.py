@@ -16,27 +16,30 @@ import subprocess
 import sys
 
 import torch
-from tokenizers import Tokenizer
 
-from chat import TOKENIZER_PATH, evaluate_math
+from chat import evaluate_math, model_tokenizer
 from evaluate import load_model
 from qa import evaluate_reading
 
 ROOT = Path(__file__).parent.parent
-DATA = ROOT / "data/sft-downstream512"
+# The SFT data tokenized with each tokenizer (the -v2 set: the same command with --tokenizer=tokenizer/stem32k-v2.json)
+DATA = {"tokenizer/stem32k.json": ROOT / "data/sft-downstream512",
+        "tokenizer/stem32k-v2.json": ROOT / "data/sft-downstream512-v2"}
 
 
 def check(run: str) -> dict:
     name = f"ds-{run}"
+    tokenizer_path = torch.load(ROOT / f"training_runs/{run}/final.pt", map_location="cpu",
+                                weights_only=False)["model_config"].get("tokenizer", "tokenizer/stem32k.json")
     done = [json.loads(line)["name"] for line in open(ROOT / "sft_results.jsonl")]
     if name not in done or not (ROOT / f"training_runs/{name}/final.pt").exists():  # else reuse the finished SFT
         subprocess.run([sys.executable, "sft.py", f"--name={name}", f"--init={ROOT}/training_runs/{run}/final.pt",
-                        f"--data_dir={DATA}", "--batch_size=16", "--grad_accum=8", "--benchmarks=",
+                        f"--data_dir={DATA[tokenizer_path]}", "--batch_size=16", "--grad_accum=8", "--benchmarks=",
                         "--eval_every=100000"], check=True, cwd=Path(__file__).parent)
     sft = [json.loads(line) for line in open(ROOT / "sft_results.jsonl")]
     sft = [r for r in sft if r["name"] == name][-1]
-    tokenizer = Tokenizer.from_file(str(TOKENIZER_PATH))
     model = load_model(str(ROOT / f"training_runs/{name}/final.pt"))
+    tokenizer = model_tokenizer(model)
     result = {"run": run, "sft": name, "chat_val_loss": sft["val_loss"], "sft_min": sft["train_min"]}
     for benchmark in ["gsm8k", "svamp"]:
         scores = evaluate_math(model, tokenizer, benchmark)

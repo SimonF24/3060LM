@@ -36,6 +36,8 @@ from qa import DEMOS
 ROOT = Path(__file__).parent.parent
 RAW = ROOT / "data/raw"
 ARGS = dict(a.removeprefix("--").split("=", 1) for a in sys.argv[1:])
+# --tokenizer=<path under the repo root>: the tokenizer of the model this data is for (default stem32k)
+TOKENIZER = ROOT / ARGS["tokenizer"] if "tokenizer" in ARGS else TOKENIZER_PATH
 OUT = ROOT / "data" / ARGS.get("out", "sft")
 SEQ_LEN = int(ARGS.get("seq_len", 1024))
 GSM8K_REPEATS = int(ARGS.get("gsm8k_repeats", 4))  # GSM8K is small, so it's repeated to be a visible share of the mix
@@ -47,6 +49,7 @@ QA_CHUNK = 2_000  # questions per job
 QA_CHUNKS = int(ARGS.get("qa_chunks", -1))  # QA_CHUNK-question chunks per dataset to use; negative uses all
 QA_DEMOS = ARGS.get("qa_demos", "demos")  # data/qa/<qa_demos>_<name>.jsonl: "demos" (qa.py --demos) or "relabel"
 READING = ARGS.get("reading", "0") == "1"
+MESSAGES = [m for m in ARGS.get("messages", "").split(",") if m]  # data/qa/<name>.jsonl files of {"messages": [...]}
 READING_ORDER = ARGS.get("reading_order", "")  # first, last or both: the question-order test data (qa.py --reading_order)  # SQuAD reading demonstrations, from qa.py --reading
 TINYGSM_GROUPS = int(ARGS.get("tinygsm_groups", -1))  # 1,000-problem row groups per TinyGSM shard; negative uses all
 VAL_CONVERSATIONS = 2_000
@@ -88,6 +91,10 @@ def load_conversations(source: str, part: int) -> list[list[dict]]:
     One part of a source: a 1,000-row group of a smol-smoltalk file, or all of GSM8K's train split.
     Workers load their own parts, so no process holds all the text at once.
     """
+    if source.startswith("messages/"):
+        with open(DEMOS / f"{source.removeprefix('messages/')}.jsonl") as f:
+            lines = [line for i, line in enumerate(f) if part * QA_CHUNK <= i < (part + 1) * QA_CHUNK]
+        return [json.loads(line)["messages"] for line in lines]
     if source == "reading_order":
         from qa import order_message
         with open(DEMOS / "reading_order_train.jsonl") as f:
@@ -127,7 +134,7 @@ _tokenizer = None
 def _encode(job):
     global _tokenizer
     if _tokenizer is None:
-        _tokenizer = Tokenizer.from_file(str(TOKENIZER_PATH))
+        _tokenizer = Tokenizer.from_file(str(TOKENIZER))
     out = []
     for messages in load_conversations(*job):
         ids, mask = encode_conversation(_tokenizer, messages, SEQ_LEN + 1)
@@ -199,6 +206,9 @@ def main():
     if SMOLTALK_GROUPS >= 0:
         train_jobs = train_jobs[:SMOLTALK_GROUPS]
     train_jobs += [("gsm8k", 0)] * GSM8K_REPEATS
+    for name in MESSAGES:
+        n = sum(1 for _ in open(DEMOS / f"{name}.jsonl"))
+        train_jobs += [(f"messages/{name}", part) for part in range(-(-n // QA_CHUNK))]
     if READING_ORDER:
         n = sum(1 for _ in open(DEMOS / "reading_order_train.jsonl"))
         train_jobs += [("reading_order", part) for part in range(-(-n // QA_CHUNK))]
@@ -218,7 +228,8 @@ def main():
 
     meta = {"seq_len": SEQ_LEN, "gsm8k_repeats": GSM8K_REPEATS, "calculator": CALCULATOR,
             "smoltalk_groups": SMOLTALK_GROUPS, "tinygsm_shards": TINYGSM_SHARDS, "tinygsm_groups": TINYGSM_GROUPS,
-            "qa": QA, "qa_demos": QA_DEMOS, "qa_chunks": QA_CHUNKS, "reading": READING, "reading_order": READING_ORDER}
+            "qa": QA, "qa_demos": QA_DEMOS, "qa_chunks": QA_CHUNKS, "reading": READING, "reading_order": READING_ORDER, "messages": MESSAGES,
+            "tokenizer": str(TOKENIZER.relative_to(ROOT))}
     for split, jobs in [("train", train_jobs), ("val", val_jobs)]:
         ids, mask, stats = pack(encode_all(jobs), seed=0)
         np.save(OUT / f"{split}_ids.npy", ids)
