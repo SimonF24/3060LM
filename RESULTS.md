@@ -651,6 +651,22 @@ then 55.00 / 53.50 / 54.75%.
   often (TriviaQA wrong 6.4% -> 14.9%). The main format already has the question just before the results in the
   search call, and in the question-order test the gain came from where the question sits in the prompt, not from the
   model copying it out. Dropped.
+- **Tokenizer v2 (26):** stem32k-v2 is trained like stem32k (32k BPE, one token per digit, the same special tokens)
+  but on FineWeb-Edu, FineMath, ClimbMix and python-edu: 3.54 bytes per token on python-edu instead of 3.04, and
+  within 1.5% elsewhere. The combined mix 23a on each tokenizer, three seeds each (45 minutes; the downstream SFT data
+  re-tokenized for v2, so its reading check keeps 1,359 items instead of 1,417):
+
+  | | Weighted BPB | FineMath | python-edu | Wikipedia | acc_norm mean | GSM8K | SVAMP | Reading |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|
+  | stem32k (23a, s1338, s1339) | 1.1958 | 1.1070 | 0.9303 | 1.4906 | 36.45 | 1.5% | 9.0% | 18.1% |
+  | stem32k-v2 (s1337-s1339) | 1.1949 | 1.1032 | 0.9093 | 1.4920 | 36.75 | 1.8% | 8.6% | 16.8% |
+
+  Seed ranges: weighted BPB 1.1952-1.1967 vs 1.1941-1.1960; python-edu 0.930-0.931 vs 0.908-0.911; FineMath
+  1.106-1.108 vs 1.102-1.105. The new tokenizer is clearly better on code (-0.021 BPB) and slightly on math text
+  (-0.004), even on FineWeb-Edu, and slightly worse on Wikipedia (+0.0014). Benchmarks and the downstream check are
+  the same within seed noise (SVAMP ranges 8.6-9.7 vs 7.0-10.3, reading 16.9-19.9 vs 15.2-19.6). Chat val loss is
+  per token, so it isn't comparable across tokenizers. A small, safe gain where the third model needs it (the math
+  tool is Python), so the third model uses stem32k-v2.
 - **21a-b (recurrent):** model.py's `mixer=recurrent` is a Mamba-2-style linear RNN (per-head data-dependent decay,
   short causal convolution, gated and normalized output) computed in 64-token chunks in plain PyTorch. Without a tuned
   kernel it trains at about 40k tok/s instead of 58k, so these runs train for 19a's 158M tokens (`token_budget_M`,
