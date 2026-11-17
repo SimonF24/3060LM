@@ -636,6 +636,21 @@ then 55.00 / 53.50 / 54.75%.
     and the hybrid (1.1864); 10.6% on the earlier reading check. Recurrent models are slower than attention here
     (31-40k tok/s vs 58k) and behind at equal tokens, so under the project's fixed time budgets they aren't
     candidates for the next model.
+- **Restated question (25):** the question-order test suggested putting the question right before the answer. Two
+  short SFTs from rl-abstain on the same 60k search replies (40k SQuAD reading, 20k relabelled TriviaQA/NQ, with 5k
+  chat and 20k TinyGSM replay; lr 1e-4), as they are or with the model writing `Question: <question>` after the
+  results and before `####` (9% more rows, 620 steps vs 566).
+
+  | | Reading, handed paragraph: correct / abstain / wrong | Reading, real BM25 results | TriviaQA: correct / abstain / wrong | NQ score |
+  |---|---:|---:|---:|---:|
+  | rl-abstain | 23.8 / 55.2 / 21.1% | 8.7 / 87.2 / 4.1% | 7.5 / 84.7 / 7.8% | -0.027 |
+  | plain SFT | 40.2 / 7.0 / 52.8% | 6.1 / 88.8 / 5.2% | 6.4 / 87.3 / 6.4% | -0.032 |
+  | restated SFT | 39.2 / 6.5 / 54.3% | 6.0 / 80.7 / 13.4% | 6.2 / 79.0 / 14.9% | -0.045 |
+
+  No gain: correct answers are unchanged within error, and the restated model abstains less and answers wrongly more
+  often (TriviaQA wrong 6.4% -> 14.9%). The main format already has the question just before the results in the
+  search call, and in the question-order test the gain came from where the question sits in the prompt, not from the
+  model copying it out. Dropped.
 - **21a-b (recurrent):** model.py's `mixer=recurrent` is a Mamba-2-style linear RNN (per-head data-dependent decay,
   short causal convolution, gated and normalized output) computed in 64-token chunks in plain PyTorch. Without a tuned
   kernel it trains at about 40k tok/s instead of 58k, so these runs train for 19a's 158M tokens (`token_budget_M`,

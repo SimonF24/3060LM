@@ -59,9 +59,6 @@ seed before it's accepted.
 
 ### Post-training
 
-0. **Restate the question after the search results.** Every architecture read better with the question just before
-   the answer (attention 15.8% -> 25.5%, question-order test 24). Append it to the search tool's output, or have the
-   model restate it before answering, and compare on the reading check and TriviaQA/NQ.
 1. **Majority vote on math.** Sample 8 replies, run each, and answer with the most common result. Generation is fast
    enough now. Report it in its own column beside the greedy score.
 2. **More reading data.** 87,599 SQuAD questions give 37-39% extraction from a handed paragraph. The MRQA collection
