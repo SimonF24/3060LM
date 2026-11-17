@@ -4,7 +4,7 @@ The plan and the ideas behind it. Measured scores are in [RESULTS.md](RESULTS.md
 
 ## Backlog
 
-Two lists, judged differently:
+Two lists, judged differently, with retrieval in between:
 - **Practical:** changes that could improve the next model under the project's fixed budgets of 24 hours of
   pretraining and 24 hours of post-training. Judged at equal time. In the order they should be done.
 - **Research ideas:** questions that are interesting whether or not they win at equal time on this GPU. Judged at
@@ -79,6 +79,29 @@ seed before it's accepted.
 
 **Low priority:** a quality curriculum (order FineWeb-Edu by its edu score, or save the top scores for the warmdown).
 Needs re-tokenizing with scores, and mix annealing alone tied (17a).
+
+## Retrieval instead of memorization
+
+Between the two lists: a small model that knows little itself but answers through search, so its capacity goes to
+reading and querying rather than stored facts. The Search With Abstention plan below is the first version; the offline
+corpus (21M Wikipedia passages, BM25, `data/search`) rules out shortcuts like asking a bigger model. If this ever moves
+to live web search, tools return documents people wrote, never generated answers (no AI summaries or chat endpoints).
+
+Where it stands: reading, not retrieval, is the bottleneck. With the answer's paragraph handed to it the model is right
+37-39% of the time; on real BM25 top 3 that contain the answer, 16-17%; on TriviaQA from its own searches, 12.8%
+(rl-v2) or 7.5% with 7.8% wrong (rl-abstain).
+
+1. **Retrieval-augmented pretraining.** Pack each training document with related Wikipedia passages found by BM25,
+   in the same context (In-Context Pretraining, Shi et al. 2023), so from the first step the model learns that related
+   text earlier in its context pays off. A candidate ingredient for mid-training (base-model item 2), compared on the
+   downstream reading check. RETRO, with retrieval built into the architecture, is the heavier research version.
+2. **Open-book vs closed-book as size shrinks.** Nothing found tests whether retrieval makes up for missing knowledge
+   below about 1B parameters. Start with reading at the three 3-hour sizes (29, queued after 28), then closed-book and
+   open-book TriviaQA at each size after the same SFT. One seed per size, and reading varied 23 vs 15 between two
+   seeds before, so only a large gap counts until more seeds are run.
+3. **Better querying.** The model rewrites the question as a query and can search again with what it found
+   (multi-hop). A small dense retriever would find better passages than BM25, but borrows another model and must be
+   stated plainly, like the vision encoder.
 
 ## Research ideas
 
