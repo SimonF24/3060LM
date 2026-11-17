@@ -92,6 +92,9 @@ class Config:
     sampled_k: int = 0  # if > 0, score each batch's targets plus this many random tokens instead of the full vocab
     sampled_until: float = 0.7  # fraction of the budget after which training uses the full softmax again
     untie_at: float = 0.0  # if > 0, give the output head its own copy of the embedding at this fraction of the budget
+    # AdamW LRs for the token embedding and, when untied, the output head; 0 uses lr
+    embed_lr: float = 0.0
+    head_lr: float = 0.0
     # distillation: a Hugging Face causal LM with the same tokenizer as the data; its forward passes count against the budget
     teacher: str = ""  # path under the repo root, e.g. data/teachers/SmolLM2-360M; empty trains without a teacher
     distill_alpha: float = 0.5  # loss = alpha * KL(teacher || student) + (1 - alpha) * cross-entropy on the next token
@@ -256,12 +259,21 @@ class BatchedMuon(torch.optim.Optimizer):
 
 def build_optimizers(model, cfg: Config) -> list[tuple[torch.optim.Optimizer, float]]:
     """Returns (optimizer, base LR) pairs. Embeddings, the output projection and the 1D RMSNorm scales always use AdamW."""
-    adamw_params, muon_params = [], []
+    groups = {"embedding": [], "vocab_projection": [], "other": []}
+    muon_params = []
     for name, p in model.named_parameters():
         use_muon = (cfg.muon_lr > 0 and p.ndim == 2
                     and "embedding" not in name and "vocab_projection" not in name)
-        (muon_params if use_muon else adamw_params).append(p)
-    optimizers = [(torch.optim.AdamW(adamw_params, lr=cfg.lr, weight_decay=cfg.weight_decay,
+        if use_muon:
+            muon_params.append(p)
+        else:
+            groups["embedding" if "embedding" in name else "vocab_projection" if "vocab_projection" in name
+                   else "other"].append(p)
+    lrs = {"embedding": cfg.embed_lr or cfg.lr, "vocab_projection": cfg.head_lr or cfg.lr, "other": cfg.lr}
+    # Each group keeps its own base LR, which the schedule scales
+    adamw_groups = [{"params": ps, "lr": lrs[k], "base_lr": lrs[k]} for k, ps in groups.items() if ps]
+    adamw_params = [p for ps in groups.values() for p in ps]
+    optimizers = [(torch.optim.AdamW(adamw_groups, lr=cfg.lr, weight_decay=cfg.weight_decay,
                                      betas=(0.9, cfg.beta2), fused=True), cfg.lr)]
     if muon_params:
         # match_rms_adamw scales the update to 0.2 * lr per entry, so LRs are on a similar scale to AdamW
@@ -364,7 +376,7 @@ def main():
         lr_scale = lr_schedule(step, budget_used(), cfg)
         for optimizer, base_lr in optimizers:
             for group in optimizer.param_groups:
-                group["lr"] = base_lr * lr_scale
+                group["lr"] = group.get("base_lr", base_lr) * lr_scale
                 if cfg.muon_momentum_start > 0 and "momentum" in group:
                     frac = min(step / 300, 1)
                     group["momentum"] = cfg.muon_momentum_start + (cfg.muon_momentum - cfg.muon_momentum_start) * frac
@@ -401,7 +413,7 @@ def main():
             head = torch.nn.Parameter(model.vocab_projection.weight.detach().clone())
             model.vocab_projection.weight = head
             model_cfg.tie_embeddings = False  # so the saved checkpoint loads with a separate head
-            optimizers[0][0].add_param_group({"params": [head]})
+            optimizers[0][0].add_param_group({"params": [head], "base_lr": cfg.head_lr or cfg.lr})
             train_model = torch.compile(model) if cfg.compile else model
         if cfg.ema_start_frac > 0 and budget_used() >= cfg.ema_start_frac:
             with torch.no_grad():
