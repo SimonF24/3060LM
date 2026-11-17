@@ -667,6 +667,20 @@ then 55.00 / 53.50 / 54.75%.
   with time. 16×640 gets about 3.0B tokens in 24 hours (16×704: 2.4B), which takes ClimbMix, FineMath and python-edu
   slightly past one epoch on the tokenized-v2 data (835M, 623M and 383M tokens). Train loss curves are too noisy at
   matched time fractions to show where 640 and 704 would cross.
+
+  Downstream check (29: the same short SFT on each, then GSM8K and SVAMP with the Python tool and SQuAD reading on
+  1,359 items):
+
+  | | SFT minutes | Chat val loss | GSM8K | SVAMP | Reading |
+  |---|---:|---:|---:|---:|---:|
+  | 12×512 | 12.0 | 2.157 | 1.7% | 9.9% | 19.3% |
+  | 16×640 | 19.8 | **2.128** | 2.4% | **13.3%** | 21.3% |
+  | 16×704 | 23.7 | 2.139 | **3.0%** | 12.2% | **23.8%** |
+
+  Standard errors are about 0.4 points on GSM8K and 1.1 on SVAMP and reading, and reading varied by 8 points between
+  base seeds at 45 minutes, so only 12×512's last place on every column is clear. 16×640 and 16×704 split the columns.
+  The third model is 16×640: best BPB and chat loss at 3 hours, level with 16×704 downstream, about 20% more tokens
+  and post-training steps in the same time, and less memory for 1024-token context.
 - **Tokenizer v2 (26):** stem32k-v2 is trained like stem32k (32k BPE, one token per digit, the same special tokens)
   but on FineWeb-Edu, FineMath, ClimbMix and python-edu: 3.54 bytes per token on python-edu instead of 3.04, and
   within 1.5% elsewhere. The combined mix 23a on each tokenizer, three seeds each (45 minutes; the downstream SFT data
