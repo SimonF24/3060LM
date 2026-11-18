@@ -121,7 +121,9 @@ against attention's 58k. The code (`mixer=recurrent|deltanet`, `attention_layers
    Total state grows several times at about the same cost per token, which pushes back the recall limit of a fixed
    state without removing it. Built on the DeltaNet code. Compare with plain DeltaNet and attention at equal tokens,
    on BPB and SQuAD reading with both question orders. Related: Mixture-of-Memories (2025), and earlier Neural Turing
-   Machines, DNCs and Sparse Access Memory.
+   Machines, DNCs and Sparse Access Memory. A per-entry variant (each token writes a few top-k entries of one large
+   state, as in Sparse Access Memory) is the alternative; slots should win, since whole matrices map onto GPU
+   matmuls and scattered entries don't, so it's a fallback only.
 2. **A reread tool.** `>>> reread("phrase")` feeds back the earlier sentence containing the phrase, so the RNN can pull
    exact text into its state after it knows the question, the way search pulls in Wikipedia. Demonstrations come from
    SQuAD, where the answer's sentence is known. Recurrent models are known to recall much better when shown the context
