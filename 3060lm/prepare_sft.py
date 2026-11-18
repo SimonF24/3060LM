@@ -52,6 +52,10 @@ READING = ARGS.get("reading", "0") == "1"
 MESSAGES = [m for m in ARGS.get("messages", "").split(",") if m]  # data/qa/<name>.jsonl files of {"messages": [...]}
 READING_ORDER = ARGS.get("reading_order", "")  # first, last or both: the question-order test data (qa.py --reading_order)  # SQuAD reading demonstrations, from qa.py --reading
 TINYGSM_GROUPS = int(ARGS.get("tinygsm_groups", -1))  # 1,000-problem row groups per TinyGSM shard; negative uses all
+# The first TinyGSM row group and smol-smoltalk group to use, so a second data set can avoid the problems and
+# conversations of an earlier one (the mid-training data avoids the downstream check's)
+TINYGSM_START = int(ARGS.get("tinygsm_start", 0))
+SMOLTALK_START = int(ARGS.get("smoltalk_start", 0))
 VAL_CONVERSATIONS = 2_000
 NGRAM = 10  # a training problem sharing this many consecutive words with a benchmark problem is dropped
 
@@ -203,6 +207,7 @@ def main():
     train_jobs = []
     for f in sorted((RAW / "smol-smoltalk/data").glob("train-*.parquet")):
         train_jobs += [(f.name, g) for g in range(pq.ParquetFile(f).num_row_groups)]
+    train_jobs = train_jobs[SMOLTALK_START:]
     if SMOLTALK_GROUPS >= 0:
         train_jobs = train_jobs[:SMOLTALK_GROUPS]
     train_jobs += [("gsm8k", 0)] * GSM8K_REPEATS
@@ -221,13 +226,14 @@ def main():
             parts = range(-(-n // QA_CHUNK))
             train_jobs += [(f"qa/{name}", part) for part in (parts[:QA_CHUNKS] if QA_CHUNKS >= 0 else parts)]
     for f in sorted((RAW / "tinygsm/data").glob("train-*.parquet"))[:TINYGSM_SHARDS]:
-        groups = range(pq.ParquetFile(f).num_row_groups)
+        groups = range(TINYGSM_START, pq.ParquetFile(f).num_row_groups)
         train_jobs += [(f"tinygsm/{f.name}", g) for g in (groups[:TINYGSM_GROUPS] if TINYGSM_GROUPS >= 0 else groups)]
     val_jobs = [("test-00000-of-00001.parquet", g) for g in range(VAL_CONVERSATIONS // 1000)]
     print(f"{len(train_jobs)} train jobs, GSM8K x {GSM8K_REPEATS}, val {VAL_CONVERSATIONS:,}", flush=True)
 
     meta = {"seq_len": SEQ_LEN, "gsm8k_repeats": GSM8K_REPEATS, "calculator": CALCULATOR,
             "smoltalk_groups": SMOLTALK_GROUPS, "tinygsm_shards": TINYGSM_SHARDS, "tinygsm_groups": TINYGSM_GROUPS,
+            "tinygsm_start": TINYGSM_START, "smoltalk_start": SMOLTALK_START,
             "qa": QA, "qa_demos": QA_DEMOS, "qa_chunks": QA_CHUNKS, "reading": READING, "reading_order": READING_ORDER, "messages": MESSAGES,
             "tokenizer": str(TOKENIZER.relative_to(ROOT))}
     for split, jobs in [("train", train_jobs), ("val", val_jobs)]:

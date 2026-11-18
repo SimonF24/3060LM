@@ -6,6 +6,8 @@ Builds the pretraining data for the general STEM-leaning mix.
    (skipped with --tokenizer=<path>, which uses an existing tokenizer, such as a distillation teacher's)
 2. Tokenizes every source into data/tokenized/<source>/{train,val}.bin (uint16)
    (--neutral instead writes only data/tokenized/wiki-neutral/val.bin: Wikipedia passages, for comparing mixes)
+   (--from_sft=<dir> --name=<source> instead turns a prepare_sft.py set into a pretraining source: its conversations
+   in the chat format, padding removed, for mid-training; val is the set's own val split)
    The first VAL_DOCS documents of each source are held out as a fixed val set, and the
    number of UTF-8 bytes in the val text is saved so we can report bits-per-byte (BPB),
    which stays comparable even if we change the tokenizer later.
@@ -167,7 +169,31 @@ def neutral_val(stride: int = 1000):
     print("wiki-neutral", meta)
 
 
+def sft_source(sft_dir: str, name: str):
+    """
+    Pretraining source from a prepare_sft.py set: its packed rows with the padding removed, so conversations (each
+    starting with <|endoftext|>) follow one another like documents and are trained on whole, prompts included.
+    """
+    PAD = 1  # chat.py's <pad>
+    tokenizer = Tokenizer.from_file(str(TOKENIZER_PATH))
+    (OUT / name).mkdir(parents=True, exist_ok=True)
+    meta = {"from_sft": sft_dir}
+    for split in ["train", "val"]:
+        rows = np.load(ROOT / "data" / sft_dir / f"{split}_ids.npy")
+        ids = rows[rows != PAD]
+        ids.tofile(OUT / name / f"{split}.bin")
+        meta[f"{split}_tokens"] = len(ids)
+        if split == "val":  # UTF-8 bytes of the text, special tokens excluded, for BPB
+            meta["val_bytes"] = sum(len(tokenizer.decode(row[row != PAD].tolist()).encode("utf-8")) for row in rows)
+    (OUT / name / "meta.json").write_text(json.dumps(meta, indent=2))
+    print(name, meta)
+
+
 if __name__ == "__main__":
+    if "--from_sft" in " ".join(sys.argv):
+        args = dict(a.removeprefix("--").split("=", 1) for a in sys.argv[1:] if "=" in a)
+        sft_source(args["from_sft"], args["name"])
+        sys.exit()
     if TRAIN_TOKENIZER:
         everything = {**SOURCES, **CANDIDATES}
         train_tokenizer({n: everything[n] for n in TOKENIZER_SOURCES}, ROOT / f"tokenizer/{TRAIN_TOKENIZER}.json")
