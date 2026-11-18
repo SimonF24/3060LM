@@ -25,15 +25,12 @@ RESULTS.md).
 ### Base model for the third model
 
 Chosen: tokenizer v2, mix 23a (FineWeb-Edu 30, ClimbMix 30, FineMath 25, python-edu 15), 16×640 (27-28), tied
-embeddings (30).
+embeddings (30), mid-training (32).
 
-1. **Longer context and task-like data at the end (mid-training).** Pretraining stops at 512, SFT then has to teach
-   RoPE positions up to 1024, and search results are long. Train the last 15-20% at 1024 on a higher-quality mix
-   that includes task-like text: TinyGSM solutions, reading passages with questions, some chat, and the best-scored
-   web text. Post-training gains came mostly from data the base had never seen (TinyGSM, SQuAD), and larger open models
-   get much of their gain from this stage. Compare on the downstream check. The sequence schedule that tied (10c,
-   11c, 12a) only went from 128 up to 512. 1024 context alone for the last 20% (30b) costs 0.004 BPB at 512, near
-   noise; next is the task-like mix and a 1024-context downstream SFT to see what it buys.
+All three steps are done: the 24-hour run is next. Mid-training (32): the last 20% at 1024 context with 35% task-like
+data in the chat format gains 0.04-0.05 chat loss and 4-5 reading points after SFT for 0.007 web BPB. At 24 hours
+that stage is about 210M task tokens, more than the 85M built for the test, so the 24-hour source needs more TinyGSM
+and chat, and SQuAD reading would repeat about twice.
 
 ### Speedrun ideas
 

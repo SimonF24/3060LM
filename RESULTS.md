@@ -651,6 +651,26 @@ then 55.00 / 53.50 / 54.75%.
   often (TriviaQA wrong 6.4% -> 14.9%). The main format already has the question just before the results in the
   search call, and in the question-order test the gain came from where the question sits in the prompt, not from the
   model copying it out. Dropped.
+- **Mid-training (32):** 32a is 30b (16×640, 3 hours, 1024 context for the last 20%) with 35% of the last 20% on a
+  task-like source in the chat format, trained on whole: TinyGSM solutions (problems 100k-250k of shard 0, which the
+  downstream SFT doesn't use), all SQuAD reading demonstrations (the same ones the downstream SFT uses) and
+  smol-smoltalk groups 5-35 (the SFT uses 0-5); 84.7M tokens, about a third of them seen. The other 65% keeps mix 23a's
+  proportions. The downstream check here is a 1024-context SFT (63M tokens instead of 32M at 512, since longer reading
+  conversations fit; 3,000 reading items), so its numbers compare only with each other.
+
+  | | Weighted BPB | Wikipedia | acc_norm mean | Chat val loss | GSM8K | SVAMP | Reading |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | 30d (512 throughout) | **1.1007** | 1.3962 | 38.93 | 2.067 | 4.1% | 13.0% | 35.7% |
+  | 30b (1024 for the last 20%) | 1.1061 | 1.4021 | 38.38 | 2.074 | 3.8% | 13.8% | 36.6% |
+  | 32a (1024 and task data) | 1.1131 | **1.3700** | 38.33 | **2.025** | **4.6%** | **14.1%** | **40.6%** |
+
+  Standard errors: GSM8K 0.55, SVAMP 1.1, reading 0.9 points. 1024 context alone buys nothing after a 1024-context
+  SFT. The task data costs 0.007 BPB on web text (it replaces a third of the warmdown's web tokens) and gains 0.04-0.05
+  chat loss, beyond the 0.011 between base seeds, and 4-5 points of reading; GSM8K and SVAMP are up within error.
+  Wikipedia BPB improves because SQuAD's passages are Wikipedia. The reading gain is partly a second pass over the SFT's
+  own demonstrations, and the chat gain comes from 30,000 more conversations, so what it shows is that task data is
+  worth more than the same pretraining time on web text; whether it beats putting that data in post-training instead
+  isn't tested. The third model's pretraining ends with this stage.
 - **Base options at 16×640 (30-31):** 3 hours each like 28b, with a second seed of 28b for the noise level. Untied
   embeddings get their own AdamW LRs (`embed_lr`, `head_lr`; Muon matrices unchanged); 30b trains at 1024 context
   for the last 20% (same tokens per micro-batch). BPB is still scored at 512.
