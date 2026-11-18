@@ -24,18 +24,16 @@ RESULTS.md).
 
 ### Base model for the third model
 
-Tokenizer v2 and mix 23a (FineWeb-Edu 30, ClimbMix 30, FineMath 25, python-edu 15) are chosen.
+Chosen: tokenizer v2, mix 23a (FineWeb-Edu 30, ClimbMix 30, FineMath 25, python-edu 15), 16×640 (27-28), tied
+embeddings (30).
 
-1. **Model size from 3-hour runs** of 12×512, 16×640 and 16×704 with the full schedule (27-28, running). The 24-hour
-   run at 22 tokens per parameter was never compared with another size, and 45 minutes can't settle it.
-2. **Longer context and task-like data at the end (mid-training).** Pretraining stops at 512, SFT then has to teach
+1. **Longer context and task-like data at the end (mid-training).** Pretraining stops at 512, SFT then has to teach
    RoPE positions up to 1024, and search results are long. Train the last 15-20% at 1024 on a higher-quality mix
    that includes task-like text: TinyGSM solutions, reading passages with questions, some chat, and the best-scored
    web text. Post-training gains came mostly from data the base had never seen (TinyGSM, SQuAD), and larger open models
    get much of their gain from this stage. Compare on the downstream check. The sequence schedule that tied (10c,
-   11c, 12a) only went from 128 up to 512.
-3. **Untied embeddings with their own learning rates.** 05c untied them at one shared LR and lost. nanochat gives the
-   embedding a much higher LR than the output head. Sampled softmax also makes a separate head cheaper than it was.
+   11c, 12a) only went from 128 up to 512. 1024 context alone for the last 20% (30b) costs 0.004 BPB at 512, near
+   noise; next is the task-like mix and a 1024-context downstream SFT to see what it buys.
 
 ### Speedrun ideas
 
@@ -93,7 +91,7 @@ Where it stands: reading, not retrieval, is the bottleneck. With the answer's pa
 
 1. **Retrieval-augmented pretraining.** Pack each training document with related Wikipedia passages found by BM25,
    in the same context (In-Context Pretraining, Shi et al. 2023), so from the first step the model learns that related
-   text earlier in its context pays off. A candidate ingredient for mid-training (base-model item 2), compared on the
+   text earlier in its context pays off. A candidate ingredient for mid-training (base-model item 1), compared on the
    downstream reading check. RETRO, with retrieval built into the architecture, is the heavier research version.
 2. **Open-book vs closed-book as size shrinks.** Nothing found tests whether retrieval makes up for missing knowledge
    below about 1B parameters. Start with reading at the three 3-hour sizes (29, queued after 28), then closed-book and

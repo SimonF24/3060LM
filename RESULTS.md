@@ -651,6 +651,24 @@ then 55.00 / 53.50 / 54.75%.
   often (TriviaQA wrong 6.4% -> 14.9%). The main format already has the question just before the results in the
   search call, and in the question-order test the gain came from where the question sits in the prompt, not from the
   model copying it out. Dropped.
+- **Base options at 16×640 (30-31):** 3 hours each like 28b, with a second seed of 28b for the noise level. Untied
+  embeddings get their own AdamW LRs (`embed_lr`, `head_lr`; Muon matrices unchanged); 30b trains at 1024 context
+  for the last 20% (same tokens per micro-batch). BPB is still scored at 512.
+
+  | | Weighted BPB | python-edu | Wikipedia | acc_norm mean | Chat val loss | GSM8K | SVAMP | Reading |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|
+  | 28b (seed 1337) | 1.1041 | 0.8152 | 1.3987 | 38.42 | 2.128 | 2.4% | 13.3% | 21.3% |
+  | 30d (seed 1338) | **1.1007** | **0.8114** | **1.3962** | 38.93 | **2.117** | 2.9% | 11.2% | 22.2% |
+  | 30a untied, embed 1e-2, head 1e-3 | 1.1039 | 0.8175 | 1.3988 | 38.41 | 2.137 | 1.8% | 10.5% | 20.5% |
+  | 30c untied, embed 3e-2, head 5e-4 | 1.1046 | 0.8187 | 1.3979 | 38.68 | 2.159 | 2.1% | 12.6% | 25.6% |
+  | 30b 1024 context for the last 20% | 1.1061 | 0.8182 | 1.4021 | 38.38 | | | | |
+
+  Seed noise at 3 hours is 0.0034 weighted BPB, more than the 0.002 assumed so far. Untied embeddings are inside the
+  seed range on BPB and worse on chat loss after the SFT (2.137 and 2.159 vs 2.117-2.128), with 21M more parameters,
+  so the third model keeps them tied. The 1024-context end costs 0.004 at 512 (366M tokens vs 372-392M), near noise;
+  what it's for, a 1024-context SFT, isn't measured yet. Against the two 640 seeds (mean 1.1024), 16×704 is 0.009
+  behind, about 2.5 times the seed gap, which supports 16×640; downstream, 16×704 is inside the 640 seeds' range.
+  (chain_30's downstream step failed: sft.py reuses build_optimizers, whose config had no embed_lr; rerun as 31.)
 - **Model size (27-28):** the three candidate shapes for the third model, 3 hours each with the full schedule,
   tokenizer v2 and mix 23a (one seed each):
 

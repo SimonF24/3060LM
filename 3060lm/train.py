@@ -269,7 +269,9 @@ def build_optimizers(model, cfg: Config) -> list[tuple[torch.optim.Optimizer, fl
         else:
             groups["embedding" if "embedding" in name else "vocab_projection" if "vocab_projection" in name
                    else "other"].append(p)
-    lrs = {"embedding": cfg.embed_lr or cfg.lr, "vocab_projection": cfg.head_lr or cfg.lr, "other": cfg.lr}
+    # SFT and RL configs have no embed_lr or head_lr, and use lr throughout
+    embed_lr, head_lr = getattr(cfg, "embed_lr", 0.0), getattr(cfg, "head_lr", 0.0)
+    lrs = {"embedding": embed_lr or cfg.lr, "vocab_projection": head_lr or cfg.lr, "other": cfg.lr}
     # Each group keeps its own base LR, which the schedule scales
     adamw_groups = [{"params": ps, "lr": lrs[k], "base_lr": lrs[k]} for k, ps in groups.items() if ps]
     adamw_params = [p for ps in groups.values() for p in ps]
@@ -413,7 +415,7 @@ def main():
             head = torch.nn.Parameter(model.vocab_projection.weight.detach().clone())
             model.vocab_projection.weight = head
             model_cfg.tie_embeddings = False  # so the saved checkpoint loads with a separate head
-            optimizers[0][0].add_param_group({"params": [head], "base_lr": cfg.head_lr or cfg.lr})
+            optimizers[0][0].add_param_group({"params": [head], "base_lr": getattr(cfg, "head_lr", 0.0) or cfg.lr})
             train_model = torch.compile(model) if cfg.compile else model
         if cfg.ema_start_frac > 0 and budget_used() >= cfg.ema_start_frac:
             with torch.no_grad():
