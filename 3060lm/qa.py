@@ -257,6 +257,7 @@ def relabel(checkpoint: str, per_dataset: int, samples: int = 0, temperature: fl
     from tokenizers import Tokenizer
     from chat import generate, model_tokenizer, prompt_ids
     from evaluate import load_model
+    start = time.time()
     model = load_model(checkpoint)
     tokenizer = model_tokenizer(model)
     for name in ["triviaqa", "nq"]:
@@ -304,6 +305,10 @@ def relabel(checkpoint: str, per_dataset: int, samples: int = 0, temperature: fl
         n = len(questions)
         print(f"{name}: {n:,} questions x {samples + 1} replies in {seconds / 60:.1f} min; "
               + ", ".join(f"{k} {v / n:.1%}" for k, v in counts.items()), flush=True)
+    # GPU time of the whole relabel, which budget.py counts toward the SFT trained on these labels
+    with open(ROOT / "relabel_results.jsonl", "a") as f:
+        f.write(json.dumps({"out": out, "checkpoint": checkpoint, "per_dataset": per_dataset, "samples": samples,
+                            "minutes": round((time.time() - start) / 60, 1)}) + "\n")
 
 
 def evaluate_qa(model, tokenizer, name: str, limit: int = 2000, max_new_tokens: int = 64) -> dict:
