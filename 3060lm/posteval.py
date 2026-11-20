@@ -39,7 +39,8 @@ def post_eval(checkpoint: str, val_data: str) -> dict:
     for benchmark in ["gsm8k", "svamp"]:
         result[benchmark] = drop_examples(evaluate_math(model, tokenizer, benchmark))
     result["reading_squad"] = drop_examples(evaluate_reading(model, tokenizer, "squad"))
-    result["reading_retrieved"] = drop_examples(evaluate_reading(model, tokenizer, "retrieved"))
+    # The first 1,000 questions of each dataset, which gives the 874 items of the earlier tables
+    result["reading_retrieved"] = drop_examples(evaluate_reading(model, tokenizer, "retrieved", limit=1000))
     result["triviaqa"] = drop_examples(evaluate_qa(model, tokenizer, "triviaqa", limit=2000))
     result["nq"] = drop_examples(evaluate_qa(model, tokenizer, "nq", limit=0))
     for name in FILES:
