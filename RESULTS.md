@@ -99,6 +99,23 @@ Val BPB during the run: 1.3259 at 1h, 1.2041 at 4h, 1.1538 at 9h, 1.0910 at 16h,
 0.065 between 20h and 21h comes from switching to the full softmax at 85%. Before that switch the model's predictions
 are miscalibrated across the full vocabulary, so the mid-run scores understate it.
 
+`long-640` (the third model's base): 16×640 for **24 hours** with tokenizer v2, mix 23a, and mid-training for the last
+20% (1024 context, 35% task-like data from midtrain24: TinyGSM problems 100k-580k of shard 0, all SQuAD reading
+demonstrations, smol-smoltalk groups 5-155, 200M tokens, seen about once). No restarts. The 24 hours exclude the hourly
+evals and checkpoints, which added 2.3 hours of wall time. BPB is per byte, so it compares across tokenizers:
+
+| Run | Weighted BPB | FineWeb-Edu | FineMath | ClimbMix | python-edu | Wikipedia | Tokens | tok/s | acc_norm mean |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| long-704 | **0.9838** | **1.0254** | **0.8868** | 1.0133 | 1.2420 | **1.2744** | 2,154M | 24.9k | 40.53 |
+| long-640 | 1.0161 | 1.0632 | 0.9062 | **0.9887** | **0.7321** | 1.2782 | 2,939M | 34.0k | **41.04** |
+
+acc_norm (hellaswag / piqa / arc-e / arc-c): 31.0 / 61.7 / 45.9 / 23.5 for long-704 and 31.4 / 62.1 / 46.2 / 24.5 for
+long-640, within standard errors of 0.5-1.3. The weighted score (FineWeb-Edu 70, FineMath 30) favors long-704, which
+trained on that mix; long-640 trades 0.038 on FineWeb-Edu and 0.019 on FineMath for 0.025 on ClimbMix and 0.51 on
+Python, with general benchmarks level. Val BPB during the run (weighted): 1.2634 at 1h, 1.1967 at 4h, 1.1441 at 9h,
+1.1125 at 16h, 1.0841 at 19.7h (the mid-training switch at 80%), 1.0232 at 21.9h (after the full-softmax switch at
+85%), 1.0161 at the end. Whether the trade pays shows after post-training.
+
 
 ## Chat Fine-Tuning (SFT)
 
