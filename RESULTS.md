@@ -560,6 +560,20 @@ then 55.00 / 53.50 / 54.75%.
   -0.15 and -0.22.
 - Chat val loss keeps some of the SFT's gain (1.638 vs 1.648).
 
+QA scores with a -0.25 penalty for abstaining (answering pays above 37.5% confidence instead of 50%), computed from the
+rates above; qa.py's evaluate_qa now reports both as `score` and `score_025`:
+
+| | TriviaQA +1 / 0 / -1 | TriviaQA +1 / -0.25 / -1 | NQ +1 / 0 / -1 | NQ +1 / -0.25 / -1 |
+|---|---:|---:|---:|---:|
+| rl-curriculum (first model) | -0.008 | -0.256 | -0.001 | -0.251 |
+| sft-v2 | -0.063 | -0.230 | -0.132 | -0.330 |
+| rl-v2 | -0.154 | -0.302 | -0.223 | -0.396 |
+| sft-abstain | **+0.016** | **-0.210** | **-0.015** | **-0.257** |
+| rl-abstain | -0.003 | -0.215 | -0.026 | -0.261 |
+
+The ranking hardly changes: abstaining on nearly everything still scores close to the best, because at under 15%
+correct no model is right often enough to beat -0.25 by answering more. The penalty matters once reading improves.
+
 ## Notes
 
 - **20a-c (data comparison):** each run is scored on the same FineWeb-Edu / FineMath val text as before, which favors

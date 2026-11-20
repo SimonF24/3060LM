@@ -66,8 +66,8 @@ seed before it's accepted.
    **A small penalty for abstaining.** With -0.25 for "I don't know" instead of 0 (and -1 for wrong), answering pays
    above 37.5% confidence instead of 50%, which pushes against the over-abstaining seen so far. Use it as the abstention
    reward in any QA RL (this replay variant included) and as the threshold for relabelling with samples (answer if right
-   in at least 37.5% of them). Greedy-only relabelling doesn't use the reward values. Report the score at -0.25 as a
-   second column beside the +1 / 0 / -1 one, so past results stay comparable.
+   in at least 37.5% of them). Greedy-only relabelling doesn't use the reward values. The score at -0.25 is reported as
+   `score_025` beside the +1 / 0 / -1 one (RESULTS.md, after rl-abstain).
 5. **All of TinyGSM, on a base pretrained with code.** The TinyGSM paper reports about 63% on GSM8K at 125M
    parameters with all 12.3M problems (recalled, not re-read; its models were pretrained on code, and its headline
    results pair the generator with a separate verifier, so check which setup the 125M figure is before relying on

@@ -41,6 +41,9 @@ FILES = {
 DEMOS = ROOT / "data/qa"
 ABSTAIN = "I don't know"
 REWARDS = {"correct": 1.0, "abstain": 0.0, "wrong": -1.0}
+# A second score with a small penalty for abstaining, which makes answering pay above 37.5% confidence instead of 50%;
+# reported beside the main score, not used in training (RESEARCH.md, post-training item 4)
+REWARDS_025 = {"correct": 1.0, "abstain": -0.25, "wrong": -1.0}
 
 
 def normalize(text: str) -> str:
@@ -326,6 +329,7 @@ def evaluate_qa(model, tokenizer, name: str, limit: int = 2000, max_new_tokens: 
     lenient = sum(any(normalize(a) and f" {normalize(a)} " in f" {normalize(r)} " for a in answers)
                   for r, (_, answers) in zip(own, questions)) / n
     return {"score": round(sum(REWARDS[o] for o in outcomes) / n, 4),
+            "score_025": round(sum(REWARDS_025[o] for o in outcomes) / n, 4),
             **{k: round(v, 4) for k, v in rates.items()}, "lenient": round(lenient, 4),
             "searched": round(sum('>>> search("' in r for r in replies) / n, 4), "n": n,
             "examples": [{"question": q, "reply": r, "outcome": o}
