@@ -10,26 +10,31 @@ The original pipeline was written by hand and is kept on the [`simon`](../../tre
 
 ## Status
 
-**The current model is rl-abstain:** GSM8K 40.8%, SVAMP 55.8%, with a Python tool for math and a Wikipedia search
-tool. On TriviaQA it answers 7.5% correctly from its own searches, 7.8% wrongly, and says "I don't know" to the rest.
-GPU time in it:
+**The current model is rl-abstain-v3** (the third model): GSM8K 40.4%, SVAMP 55.1%, with a Python tool for math and a
+Wikipedia search tool. On TriviaQA it answers 7.5% correctly from its own searches, 4.9% wrongly, and says "I don't
+know" to the rest, so when it answers it's right 60% of the time. GPU time in it (`python budget.py rl-abstain-v3`):
 
 | Stage | Run | GPU time |
 |---|---|---:|
-| Pretraining | long-704 | 24.0 h of 24 h |
-| Combined SFT (chat, TinyGSM 12 of 17 shards, SQuAD reading, search demos) | sft-v2 | 17.1 h |
-| Math RL (includes periodic evals) | rl-v2 | 2.3 h |
-| Relabelling 50k TriviaQA/NQ questions with rl-v2's own answers (includes a pilot and a crashed run) | | 2.5 h |
-| Abstention SFT on those labels, with chat and TinyGSM replay | sft-abstain | 0.9 h |
-| Short math RL (150 steps) | rl-abstain | 1.3 h |
-| Post-training total | | 24.0 h of 24 h |
+| Pretraining: 16×640, tokenizer v2, web/ClimbMix/FineMath/Python mix, mid-training for the last 20% | long-640 | 24.0 h of 24 h |
+| Combined SFT (chat, TinyGSM 12 of 17 shards, SQuAD reading, search demos) | sft-v3 | 14.0 h |
+| Math RL (includes periodic evals) | rl-v3 | 4.1 h |
+| Relabelling 50k TriviaQA/NQ questions with rl-v3's own answers | | 2.0 h |
+| Abstention SFT on those labels, with chat and TinyGSM replay | sft-abstain-v3 | 0.7 h |
+| Short math RL (150 steps) | rl-abstain-v3 | 0.6 h |
+| Post-training total | | 21.4 h of 24 h |
 
-Development compute isn't in these numbers: 58.4 GPU-hours of speedruns, probes and distillation runs; the first
-post-trained model (rl-curriculum, 21.0 h) and its branches (6.1 h); 2.6 h of reading and QA RL tests for the second
-model; and roughly 12 h of evaluation, profiling and analysis, so about 145 GPU-hours on the project in all.
+Development compute isn't in these numbers: for the first two models, 58.4 GPU-hours of speedruns, probes and
+distillation runs; the first post-trained model (rl-curriculum, 21.0 h) and its branches (6.1 h); 2.6 h of reading and
+QA RL tests for the second model; and roughly 12 h of evaluation, profiling and analysis. The second model's own
+pipeline took 48 h (long-704 and rl-abstain). The third model's base came from 44 GPU-hours of test runs (data mixes,
+tokenizer, recurrent models, model size, mid-training: 37.4 h of pretraining and 6.7 h of short SFTs), plus their
+evaluations.
 
-Pretraining is done. The 24-hour run (16×704, 101M parameters, 2.15B tokens) reached **0.9838 bits per byte**, with
-HellaSwag 28.6%, PIQA 62.1%, ARC-Easy 51.1% and ARC-Challenge 21.3%.
+The third model's pretraining (16×640, 84M parameters, 2.94B tokens) reached 1.0161 bits per byte on the older
+FineWeb-Edu/FineMath score, against 0.9838 for the second model's base (16×704, 101M parameters, 2.15B tokens), because
+it trains on more code and ClimbMix: 0.73 against 1.24 on Python, with the log-probability benchmarks level (HellaSwag
+31.4%, PIQA 62.1%, ARC-Easy 46.2%, ARC-Challenge 24.5%, length-normalized).
 
 Chat fine-tuning (SFT, 3.8 hours) took masked val loss from 2.218 to 1.477. The model follows the chat format
 and writes fluent replies, but facts and arithmetic are often wrong, and GSM8K is 0% (1.3% when the last number is
@@ -53,7 +58,12 @@ An abstention stage then fixed most of those wrong answers. rl-v2 answered 50k t
 got right kept its answer as the SFT target and the rest got "I don't know". After that SFT and a short math RL to win
 back the math, wrong TriviaQA answers fall from 28.2% to 7.8% for 5.3 points fewer correct ones, the QA scores rise
 from -0.15 and -0.22 to about zero, and math is within 0.4 (GSM8K) and 1.7 (SVAMP) points of rl-v2. This is
-rl-abstain, the current model.
+rl-abstain, the second model.
+
+The third model repeats that post-training on a new base: a retrained tokenizer, a mix with ClimbMix and Python, the
+16×640 shape, and task-like data in the last 20% of pretraining. Math is the same (GSM8K 40.4% vs 40.8%), QA is better
+at every stage (fewer wrong answers for as many correct ones; the first positive TriviaQA score for a final model),
+and post-training took 21.4 h instead of 24.0 h. This is rl-abstain-v3, the current model.
 
 Distilling from SmolLM2-360M or -1.7B loses to direct training at the same 45-minute budget (1.2529 and 1.4247
 vs 1.1883 BPB), because the teacher's forward passes leave the student with 31% and 12% of the tokens.
@@ -182,7 +192,12 @@ The original arXiv/PubMed pipeline (EDA notebook, preprocessing, tokenizer, data
 5. ~~**RL with search and abstention (exploratory)**~~: confident wrong answers fell from about 100% to 1.8%, but only by abstaining on nearly everything; at 101M parameters the model finds the answer in its passages about 9% of the time.
 6. ~~**Second model**~~: one combined SFT with reading and 12 TinyGSM shards, then math RL: GSM8K 41.2%, SVAMP 57.5%, and search answers 12.8% of TriviaQA correctly.
 7. ~~**Fewer wrong factual answers**~~: SFT on the model's own answers (kept when right, "I don't know" when wrong), then a short math RL: wrong TriviaQA answers 28.2% → 7.8%, correct 12.8% → 7.5%, math about unchanged.
-8. **Next:** code data and a stronger base model; more correct factual answers needs better reading of retrieved passages, which a stronger base should help. The steps are in [RESEARCH.md](RESEARCH.md#backlog).
+8. ~~**Third model**~~: retrained tokenizer, ClimbMix and Python in the mix, 16×640, mid-training, then the second
+   model's post-training: math the same (GSM8K 40.4%), fewer wrong factual answers (TriviaQA 4.9%, 60% precision), in
+   21.4 h of post-training.
+9. **Next:** variants of the third model's post-training from its saved stages (abstention replay inside math RL, more
+   TinyGSM), and better reading, which still limits correct factual answers. The steps are in
+   [RESEARCH.md](RESEARCH.md#backlog).
 
 ## System Specs
 

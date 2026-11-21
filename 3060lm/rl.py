@@ -5,7 +5,8 @@ split), open-domain QA with search (TriviaQA's and NQ's training splits, qa.py),
 Each step samples `group` replies to each of `problems` training problems, with the tools, at temperature 1 from
 the full distribution. A math reply's reward is 1 if it ends with '#### <correct answer>' and 0 otherwise. A QA
 reply's is qa.REWARDS: +1 correct, 0 for '#### I don't know' and -1 wrong, so it pays to answer only when the model
-is more likely right than wrong. A reply's advantage is its reward minus its group's mean, so groups where every reply
+is more likely right than wrong. A reply that doesn't end within max_new_tokens gets 0 (math) or the wrong-answer
+reward (QA). A reply's advantage is its reward minus its group's mean, so groups where every reply
 scored the same give no signal. The loss
 raises the log-probability of the tokens in better-than-average replies and lowers it in worse ones. Only tokens the
 model sampled are trained (plus <|im_end|> when it chose to stop); the prompt and calculator results aren't. One
@@ -211,8 +212,11 @@ def main():
         t_gen = time.perf_counter() - t0
 
         qa_wrong = stage_value(cfg.qa_wrong_schedule, step / cfg.steps, REWARDS["wrong"])
+        # A reply that never ends (runs to max_new_tokens) gets its task's lowest reward whatever it contains:
+        # otherwise only the first answer is graded and nothing stops the model from rambling on after it (rl-v3)
         rewards = torch.tensor([task_reward(batch[i // cfg.group][0], tokenizer.decode(r["tokens"]), batch[i // cfg.group][2],
-                                            qa_wrong) for i, r in enumerate(replies)]).view(cfg.problems, cfg.group)
+                                            qa_wrong) if r["ended"] else (0.0 if batch[i // cfg.group][0] == "math" else qa_wrong)
+                                for i, r in enumerate(replies)]).view(cfg.problems, cfg.group)
         advantages = (rewards - rewards.mean(1, keepdim=True)).flatten().tolist()
         sequences = []
         for prompt, reply, advantage in zip(prompts, replies, advantages):
