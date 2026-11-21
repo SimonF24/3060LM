@@ -1,7 +1,7 @@
 """
 Post-training GPU time used by a checkpoint's lineage, against the 24-hour budget. Follows each stage's init back to
 the pretrained base, summing every stage's training and eval time (sft_results.jsonl, rl_results.jsonl, which carry
-time over resumes) plus the relabelling behind any SFT trained on relabelled QA (relabel_results.jsonl). Time lost to a
+time over resumes) plus the relabelling behind any SFT or RL replay trained on relabelled QA (relabel_results.jsonl). Time lost to a
 crash after the last checkpoint isn't in these files; the supervisor logs show it.
 
 Before starting a new stage from a checkpoint, check what's left: python budget.py rl-v3
@@ -29,11 +29,12 @@ def lineage(stage: str) -> list[tuple[str, float]]:
     while stage in runs:
         r = runs[stage]
         minutes = r["train_min"] + r.get("eval_s", 0) / 60
-        data_dir = r.get("config", {}).get("data_dir")
-        if data_dir and (meta := (ROOT / "3060lm" / data_dir / "meta.json")).exists():
-            demos = json.loads(meta.read_text()).get("qa_demos")
-            if demos in relabels:
-                chain.append((f"relabel {demos}", relabels[demos]["minutes"]))
+        config = r.get("config", {})
+        for data_dir in filter(None, [config.get("data_dir"), config.get("replay_data")]):  # SFT data, RL replay
+            if (meta := (ROOT / "3060lm" / data_dir / "meta.json")).exists():
+                demos = json.loads(meta.read_text()).get("qa_demos")
+                if demos in relabels:
+                    chain.append((f"relabel {demos}", relabels[demos]["minutes"]))
         chain.append((stage, minutes))
         stage = Path(r["init"]).parent.name
     return chain

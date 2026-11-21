@@ -18,6 +18,8 @@ eval_every steps, and in full at the end, appended to rl_results.jsonl.
 Usage: python rl.py --name=rl-math [--init=../training_runs/sft-math/final.pt] [--any_config_field=value ...]
        python rl.py --name=rl-qa --tasks=math,qa --qa_fraction=0.5   # half of each step's problems are QA
        python rl.py --name=rl-math --resume=true   # continues from training_runs/rl-math/latest.pt
+       python rl.py --name=rl-replay-v3 --init=../training_runs/sft-v3/final.pt --replay_data=../data/sft-abstain-v3
+           # math RL with the abstention labels (and their chat and TinyGSM replay) trained alongside each step
 """
 from dataclasses import asdict, dataclass, field
 import json
@@ -71,6 +73,13 @@ class RLConfig:
     final_eval_limit: int = 0  # problems per benchmark in the final eval; 0 scores them all
     resume: bool = False  # continue from training_runs/<name>/latest.pt
     seed: int = 1337
+    # Supervised replay: each step also trains on replay_rows random rows of a prepare_sft.py set (its train split,
+    # loss on assistant tokens), such as the abstention labels with chat and TinyGSM, so RL can't erode what that set
+    # teaches. Its gradient is clipped on its own and scaled by replay_weight before it joins the RL gradient
+    replay_data: str = ""
+    replay_rows: int = 64
+    replay_weight: float = 1.0
+    replay_micro_batch: int = 2  # replay rows per forward/backward pass (1,025 tokens each, beside the generation cache)
 
 
 def train_problems() -> list[tuple[str, float]]:
@@ -161,6 +170,30 @@ def main():
         print(f"{task}: {len(pools[task]):,} training problems, {per_step[task]} per step "
               f"({cfg.steps * per_step[task] / len(pools[task]):.2f} epochs)", flush=True)
 
+    replay = None
+    if cfg.replay_data:
+        replay = (np.load(Path(cfg.replay_data) / "train_ids.npy", mmap_mode="r"),
+                  np.load(Path(cfg.replay_data) / "train_mask.npy", mmap_mode="r"))
+        print(f"replay: {len(replay[0]):,} rows from {cfg.replay_data}, {cfg.replay_rows} per step "
+              f"({cfg.steps * cfg.replay_rows / len(replay[0]):.2f} epochs), weight {cfg.replay_weight}", flush=True)
+
+    def replay_loss(step: int) -> float:
+        """Adds the replay rows' gradient (masked next-token loss, mean per assistant token) to the parameters'."""
+        rows = np.sort(np.random.default_rng([cfg.seed, step]).choice(len(replay[0]), cfg.replay_rows, replace=False))
+        ids = torch.from_numpy(replay[0][rows].astype(np.int64))
+        mask = torch.from_numpy(replay[1][rows, 1:].astype(np.float32))
+        n = mask.sum().item()
+        total = 0.0
+        for b in range(0, cfg.replay_rows, cfg.replay_micro_batch):
+            x, m = ids[b:b + cfg.replay_micro_batch].cuda(), mask[b:b + cfg.replay_micro_batch].cuda()
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                logits = model(x[:, :-1])
+            loss = (F.cross_entropy(logits.float().flatten(0, 1), x[:, 1:].flatten(), reduction="none")
+                    * m.flatten()).sum() / n
+            loss.backward()
+            total += loss.item()
+        return total
+
     def evaluate(step: int, limit: int) -> dict:
         model.eval()
         scores = {}
@@ -169,9 +202,10 @@ def main():
                 result = evaluate_math(model, tokenizer, benchmark, limit=limit)
                 scores[benchmark] = {k: v for k, v in result.items() if k != "examples"}
                 writer.add_scalar(f"eval/{benchmark}", result["accuracy"], step)
-        if "qa" in tasks:
+        if "qa" in tasks or replay is not None:  # replay of abstention labels: watch whether RL erodes it
             for benchmark in ["triviaqa", "nq"]:
-                result = evaluate_qa(model, tokenizer, benchmark, limit=limit)
+                # limit 0 (the final eval): the first 2,000 TriviaQA questions and all of NQ, as posteval.py
+                result = evaluate_qa(model, tokenizer, benchmark, limit=limit or (2000 if benchmark == "triviaqa" else 0))
                 scores[benchmark] = {k: v for k, v in result.items() if k != "examples"}
                 writer.add_scalar(f"eval/{benchmark}", result["score"], step)
         print(f"step {step} | eval (first {limit or 'all'}) | " + " | ".join(
@@ -235,6 +269,23 @@ def main():
             loss_sum += loss.item()
         if sequences:
             torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+        replay_sum = None
+        if replay is not None:
+            # Clipped separately, so a large supervised gradient can't shrink the RL update through a shared clip
+            rl_grads = [p.grad.clone() if p.grad is not None else None for p in model.parameters()]
+            for optimizer, _ in optimizers:
+                optimizer.zero_grad(set_to_none=True)
+            replay_sum = replay_loss(step)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+            for p, g in zip(model.parameters(), rl_grads):
+                if p.grad is not None:
+                    p.grad.mul_(cfg.replay_weight)
+                    if g is not None:
+                        p.grad.add_(g)
+                elif g is not None:
+                    p.grad = g
+            writer.add_scalar("train/replay_loss", replay_sum, step + 1)
+        if sequences or replay is not None:
             for optimizer, _ in optimizers:
                 optimizer.step()
         for optimizer, _ in optimizers:
@@ -258,7 +309,7 @@ def main():
         writer.add_scalar("train/reply_tokens", sum(lengths) / len(lengths), step + 1)
         print(f"step {step + 1}/{cfg.steps} | reward {task_rewards} | groups with signal {signal}/{cfg.problems} | "
               f"tokens {sum(lengths) / len(lengths):.0f} | calls {calls:.1f} | ended {sum(r['ended'] for r in replies) / len(replies):.0%} | "
-              f"loss {loss_sum:+.4f} | gen {t_gen:.0f}s train {time.perf_counter() - t0 - t_gen:.0f}s | "
+              f"loss {loss_sum:+.4f} | " + (f"replay {replay_sum:.3f} | " if replay_sum is not None else "") + f"gen {t_gen:.0f}s train {time.perf_counter() - t0 - t_gen:.0f}s | "
               f"{(time.perf_counter() - t_start) / 60:.1f} min", flush=True)
 
         if (step + 1) % cfg.eval_every == 0 or step + 1 == cfg.steps:
