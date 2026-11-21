@@ -574,6 +574,54 @@ rates above; qa.py's evaluate_qa now reports both as `score` and `score_025`:
 The ranking hardly changes: abstaining on nearly everything still scores close to the best, because at under 15%
 correct no model is right often enough to beat -0.25 by answering more. The penalty matters once reading improves.
 
+## Third model (`sft-v3` → `rl-v3` → `sft-abstain-v3` → `rl-abstain-v3`)
+
+A plain repeat of the second model's post-training on the third model's base (long-640: tokenizer v2, mix 23a, 16×640,
+mid-training), for comparison: the same SFT data (re-tokenized; 1.341B tokens instead of 1.404B), the same math RL,
+relabelling from the RL model's greedy answers (TriviaQA 13.2% correct, NQ 5.0%), abstention SFT and short math RL,
+all at the second model's settings. Every stage keeps its checkpoint. Scores from posteval.py (posttrain.jsonl); the
+data build ran out of memory while building val again, and val was copied from sft-downstream1024-v2 (the same 2,000
+smol-smoltalk test conversations, same tokenizer).
+
+| | sft-v3 | rl-v3 | sft-abstain-v3 | rl-abstain-v3 |
+|---|---:|---:|---:|---:|
+| GSM8K | 34.65% | 41.17% | 35.33% | 40.41 ± 1.35% |
+| SVAMP | 54.0% | 54.4% | 57.0% | 55.1 ± 1.57% |
+| Reading, SQuAD paragraph handed (2,000): correct / abstain / wrong | 39.4 / 7.1 / 53.5% | 37.9 / 4.8 / 57.3% | 19.9 / 68.3 / 11.8% | 22.1 / 63.5 / 14.4% |
+| Reading, real BM25 top 3 containing an answer (874) | 17.1 / 68.3 / 14.6% | 20.1 / 60.1 / 19.8% | 6.4 / 92.0 / 1.6% | 7.7 / 90.2 / 2.2% |
+| TriviaQA (first 2,000): correct / abstain / wrong | 14.6 / 68.1 / 17.3% | 15.1 / 61.8 / 23.2% | 7.2 / 89.5 / 3.3% | 7.5 / 87.6 / 4.9% |
+| TriviaQA score (+1 / 0 / -1, and with -0.25 for abstaining) | -0.027, -0.197 | -0.081, -0.235 | **+0.039**, **-0.185** | +0.027, -0.193 |
+| NQ (3,610): correct / abstain / wrong | 3.5 / 80.6 / 15.9% | 4.7 / 70.8 / 24.5% | 1.1 / 96.7 / 2.2% | 1.3 / 95.6 / 3.1% |
+| NQ score (both) | -0.124, -0.326 | -0.199, -0.376 | -0.011, -0.252 | -0.018, -0.257 |
+| Chat val loss (sft-v3's val, per token: not comparable with the second model's) | 1.5796 | 1.6229 | 1.5727 | 1.6121 |
+| HellaSwag / PIQA / ARC-Easy / ARC-Challenge (acc_norm) | 30.9 / 58.4 / 39.8 / 22.4 | 31.2 / 59.1 / 39.3 / 22.6 | 31.1 / 58.4 / 39.8 / 23.1 | 31.1 / 58.9 / 40.2 / 23.9 |
+| Post-training GPU time, cumulative (budget.py) | 14.0 h | 18.1 h | 20.8 h | **21.4 h** |
+
+Against the second model, stage by stage (second model first):
+
+| | sft | rl | final (rl-abstain) |
+|---|---|---|---|
+| GSM8K | 36.4 vs 34.7 | 41.2 vs 41.2 | 40.8 vs 40.4 |
+| SVAMP | 52.0 vs 54.0 | 57.5 vs 54.4 | 55.8 vs 55.1 |
+| Reading, paragraph handed: correct | 39.4 vs 39.4 | 37.4 vs 37.9 | 23.8 vs 22.1 |
+| Reading, real BM25 results: correct / wrong | 16.0 / 16.6 vs 17.1 / 14.6 | 17.3 / 23.1 vs 20.1 / 19.8 | 8.7 / 4.1 vs 7.7 / 2.2 |
+| TriviaQA: correct / wrong | 13.5 / 19.8 vs 14.6 / 17.3 | 12.8 / 28.2 vs 15.1 / 23.2 | 7.5 / 7.8 vs 7.5 / 4.9 |
+| TriviaQA score | -0.063 vs -0.027 | -0.154 vs -0.081 | -0.003 vs **+0.027** |
+| acc_norm mean | | | 38.3 vs 38.5 |
+
+- The new base gives the same math (GSM8K within 0.4 points at every stage after RL, SVAMP within error) and the same
+  reading after SFT: the SFT includes all of SQuAD reading, so the mid-training reading gain measured after a short
+  SFT (32) doesn't survive a full one.
+- QA is better at every stage: fewer wrong answers with as many or more correct ones. The final model answers
+  TriviaQA with 60% precision against 49%, and its TriviaQA score is the first positive one for a final model.
+- 2.6 hours less post-training (21.4 h against 24.0 h), from the faster 16×640: 14.0 h of SFT against 17.1 h.
+- rl-v3 took 4.1 h against rl-v2's 2.3 h. From about step 170, the sampled replies (temperature 1) stopped ending: the
+  model writes its answer, then repeats `#### 3`-style lines or code until the 320-token limit (6% of samples ended at
+  step 180, against 96% at step 160). The reward grades the first answer and doesn't require the reply to end, so
+  nothing pushed back, and generation took 2.5 times as long per step. Greedy replies still end (all GSM8K and SVAMP
+  replies formatted), the relabelling uses greedy replies, and the abstention SFT restored ending (rl-abstain-v3:
+  100% of samples end). rl-v2 never did this.
+
 ## Notes
 
 - **20a-c (data comparison):** each run is scored on the same FineWeb-Edu / FineMath val text as before, which favors
