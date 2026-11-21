@@ -622,6 +622,39 @@ Against the second model, stage by stage (second model first):
   replies formatted), the relabelling uses greedy replies, and the abstention SFT restored ending (rl-abstain-v3:
   100% of samples end). rl-v2 never did this.
 
+### Abstention replay inside math RL (`rl-replay-v3`)
+
+One stage in place of rl-v3 → relabelling → sft-abstain-v3 → rl-abstain-v3: math RL from sft-v3 at rl-v3's settings
+(400 steps × 32 problems × 16), with each step also training on 64 random rows of sft-abstain-v3's data (the relabel-v3
+labels with chat and TinyGSM replay; half an epoch over the run) by masked next-token loss, its gradient clipped
+separately and added at weight 1. The labels are rl-v3's, so the relabelling's 2.0 h counts. It's also the first run
+with unfinished replies given the lowest reward: 95-99% of sampled replies end throughout, against rl-v3's 0-4%
+after step 180.
+
+| | rl-abstain-v3 (four stages) | rl-replay-v3 (one stage) |
+|---|---:|---:|
+| GSM8K | **40.41 ± 1.35%** | 37.30 ± 1.33% |
+| SVAMP | 55.1% | 56.8% |
+| Reading, paragraph handed: correct / abstain / wrong | 22.1 / 63.5 / 14.4% | 24.8 / 57.4 / 17.8% |
+| Reading, real BM25 results | 7.7 / 90.2 / 2.2% | 5.7 / 92.9 / 1.4% |
+| TriviaQA: correct / abstain / wrong | 7.5 / 87.6 / 4.9% | 5.9 / 91.1 / 2.9% |
+| TriviaQA score (+1 / 0 / -1, and -0.25 for abstaining) | +0.027, -0.193 | +0.030, -0.198 |
+| Precision when answering TriviaQA | 60% | 67% |
+| NQ: correct / abstain / wrong | 1.3 / 95.6 / 3.1% | 1.0 / 97.2 / 1.9% |
+| Chat val loss | 1.6121 | **1.5807** |
+| acc_norm mean | 38.5 | 38.2 |
+| Post-training GPU time (budget.py) | 21.4 h | 20.7 h |
+
+Periodic evals (first 400): GSM8K 38.25% at step 0, 37-41% after (41.25% at steps 250 and 350); TriviaQA correct
+falls from 8.5% to 2.0% by step 50 and stays at 2-3% (wrong 19.2% → 5-7%).
+
+- The replay does hold abstention through math RL (precision 67% against 60%, fewer wrong answers on both QA sets,
+  the same TriviaQA score), and chat val loss is better from the chat replay. But it costs 3.1 points of GSM8K
+  (37.3% against 40.4%, about 2.3 standard errors), and math RL from sft-v3 alone reached 41.2%: the supervised
+  gradient holds the math back, as the separate abstention SFT did. The first 50 steps also overshoot into
+  abstaining (TriviaQA correct 8.5% → 2.0%).
+- Not better overall, so rl-abstain-v3 stays the current model. A lower replay weight or fewer rows per step would
+  trade some of the abstention back for math.
 ## Notes
 
 - **20a-c (data comparison):** each run is scored on the same FineWeb-Edu / FineMath val text as before, which favors

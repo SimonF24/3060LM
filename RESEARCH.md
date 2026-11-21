@@ -60,9 +60,8 @@ seed before it's accepted.
    problems (answer from the executed solution) and other checkable sets. SVAMP stays held out, which rules out
    ASDiv-A as is: SVAMP was built by varying ASDiv-A problems. Any outside set (ASDiv, MAWPS) goes through the same
    10-gram decontamination against GSM8K test and SVAMP as TinyGSM.
-4. **Abstention replay inside math RL.** Math RL makes the model answer QA more: precision when answering fell from
-   58% to 49% in rl-abstain. Add a supervised batch of the abstention labels to each RL step, in place of a separate
-   SFT followed by another RL.
+4. **Abstention replay inside math RL.** Tried (rl-replay-v3, RESULTS.md): at weight 1 and 64 rows per step it holds
+   abstention (TriviaQA precision 67% vs 60%) but costs 3.1 points of GSM8K. Next: weight 0.25-0.5 or 16-32 rows.
    **A small penalty for abstaining.** With -0.25 for "I don't know" instead of 0 (and -1 for wrong), answering pays
    above 37.5% confidence instead of 50%, which pushes against the over-abstaining seen so far. Use it as the abstention
    reward in any QA RL (this replay variant included) and as the threshold for relabelling with samples (answer if right
