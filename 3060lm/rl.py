@@ -13,7 +13,7 @@ model sampled are trained (plus <|im_end|> when it chose to stop); the prompt an
 gradient step per batch keeps it on-policy, so there's no importance ratio or clipping.
 
 Held-out problems (GSM8K test and SVAMP for math, TriviaQA and NQ validation for QA) are scored greedily every
-eval_every steps, and in full at the end, appended to rl_results.jsonl.
+eval_every steps, and in full at the end, appended to results/rl.jsonl.
 
 Usage: python rl.py --name=rl-math [--init=../training_runs/sft-math/final.pt] [--any_config_field=value ...]
        python rl.py --name=rl-qa --tasks=math,qa --qa_fraction=0.5   # half of each step's problems are QA
@@ -331,7 +331,7 @@ def main():
     result = {"name": cfg.name, "init": cfg.init, **final, "history": history, "steps": cfg.steps,
               "train_min": round(train_min, 1), "eval_s": round(time.perf_counter() - t0),
               "peak_mem_GB": round(torch.cuda.max_memory_allocated() / 1e9, 2), "config": asdict(cfg)}
-    with open(ROOT / "rl_results.jsonl", "a") as f:
+    with open(ROOT / "results/rl.jsonl", "a") as f:
         f.write(json.dumps(result) + "\n")
 
 

@@ -3,7 +3,7 @@ Speedrun training harness.
 
 Trains for a fixed wall-clock budget on the STEM mix (see prepare_data.py), then reports
 bits-per-byte on the fixed held-out val set of each source. Every experiment is judged by
-the weighted val BPB this prints at the end, and the result is appended to results.jsonl.
+the weighted val BPB this prints at the end, and the result is appended to results/pretrain.jsonl.
 
 Usage: python train.py --name=baseline --time_budget_min=45 [--any_config_field=value ...]
 """
@@ -472,7 +472,7 @@ def main():
     for k, v in bpb.items():
         writer.add_scalar(f"val_bpb/{k}", v, tokens)
     print(json.dumps({k: v for k, v in result.items() if k != "config"}, indent=2))
-    with open(ROOT / "results.jsonl", "a") as f:
+    with open(ROOT / "results/pretrain.jsonl", "a") as f:
         f.write(json.dumps(result) + "\n")
     torch.save({"model": model.state_dict(), "model_config": asdict(model_cfg), "config": asdict(cfg)},
                run_dir / "final.pt")

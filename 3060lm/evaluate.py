@@ -3,7 +3,7 @@ Scores a checkpoint on multiple-choice benchmarks, by likelihood: each option is
 question, and the model's answer is the option it finds most likely: by total log-probability (accuracy), per byte
 (acc_norm, the one comparable with published numbers) or relative to the option alone (acc_pmi). See score_benchmark.
 
-Results are appended to benchmarks.jsonl. Small pretrained models score near chance on these, so
+Results are appended to results/benchmarks.jsonl. Small pretrained models score near chance on these, so
 compare the standard errors before reading anything into a difference.
 
 Usage: python evaluate.py [--bpb] ../training_runs/<name>/final.pt [more checkpoints ...]
@@ -170,7 +170,7 @@ if __name__ == "__main__":
             print(name, result[name], flush=True)
         result["eval_s"] = round(time.perf_counter() - t0)
         print(result["checkpoint"], f"in {result['eval_s']} s", flush=True)
-        with open(ROOT / "benchmarks.jsonl", "a") as f:
+        with open(ROOT / "results/benchmarks.jsonl", "a") as f:
             f.write(json.dumps(result) + "\n")
         del model
         torch.cuda.empty_cache()

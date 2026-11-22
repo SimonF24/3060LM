@@ -14,7 +14,7 @@ Replies can use two tools, whose output training excludes from the loss since th
 
 Usage:
     python chat.py ../training_runs/<name>/final.pt            # chat in the terminal
-    python chat.py ../training_runs/<name>/final.pt --gsm8k --svamp   # math accuracy, appended to benchmarks.jsonl
+    python chat.py ../training_runs/<name>/final.pt --gsm8k --svamp   # math accuracy, appended to results/benchmarks.jsonl
     python chat.py ../training_runs/<name>/final.pt --gsm8k --svamp --pass_k=16 --limit=200   # pass@k from sampling
 """
 import ast
@@ -451,7 +451,7 @@ def main():
             result["eval_s"] = round(time.perf_counter() - t0)
             print(benchmark, json.dumps(result, indent=2), flush=True)
             record[benchmark] = {k: v for k, v in result.items() if k != "examples"}
-        with open(ROOT / "benchmarks.jsonl", "a") as f:
+        with open(ROOT / "results/benchmarks.jsonl", "a") as f:
             f.write(json.dumps(record) + "\n")
         return
     messages = []

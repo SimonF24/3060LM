@@ -2,7 +2,7 @@
 The post-training table for a chat checkpoint, as in RESULTS.md's second-model section: GSM8K and SVAMP with the Python
 tool, SQuAD reading with the paragraph handed (first 2,000) and with real BM25 results that contain an answer,
 TriviaQA (first 2,000) and NQ (all 3,610) with search and the +1 / 0 / -1 score, chat val loss on an SFT set's val
-split, and the log-probability benchmarks. Results are appended to posttrain.jsonl.
+split, and the log-probability benchmarks. Results are appended to results/posttrain.jsonl.
 
 Chat val loss is per token, so it compares only between models with the same tokenizer.
 
@@ -47,7 +47,7 @@ def post_eval(checkpoint: str, val_data: str) -> dict:
         result[name] = score_benchmark(model, tokenizer, name)
     result["eval_s"] = round(time.perf_counter() - t0)
     print(json.dumps(result), flush=True)
-    with open(ROOT / "posttrain.jsonl", "a") as f:
+    with open(ROOT / "results/posttrain.jsonl", "a") as f:
         f.write(json.dumps(result) + "\n")
     del model
     torch.cuda.empty_cache()

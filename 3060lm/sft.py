@@ -3,7 +3,7 @@ Supervised fine-tuning (SFT): teaches a pretrained checkpoint the chat format fr
 
 Trains on the packed rows from prepare_sft.py with loss only on assistant replies, at a longer context than
 pretraining (RoPE positions past 512 are new to the model, and SFT has to teach them). Reports masked val loss
-before and after, then GSM8K and SVAMP accuracy, and appends the result to sft_results.jsonl.
+before and after, then GSM8K and SVAMP accuracy, and appends the result to results/sft.jsonl.
 
 Usage: python sft.py --name=sft-704 [--init=../training_runs/long-704/final.pt] [--any_config_field=value ...]
        python sft.py --name=sft-704 --resume=true   # continues from training_runs/sft-704/latest.pt
@@ -181,7 +181,7 @@ def main():
         result[benchmark] = {k: v for k, v in scores.items() if k != "examples"}
     result.update({"steps": total_steps, "train_min": round(train_min, 1), "eval_s": round(time.perf_counter() - t0),
                    "peak_mem_GB": round(torch.cuda.max_memory_allocated() / 1e9, 2), "config": asdict(cfg)})
-    with open(ROOT / "sft_results.jsonl", "a") as f:
+    with open(ROOT / "results/sft.jsonl", "a") as f:
         f.write(json.dumps(result) + "\n")
 
 

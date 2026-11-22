@@ -165,7 +165,7 @@ python train.py --name=my-run --compile=true --warmup_steps=200 --warmdown_frac=
     --sampled_k=2048 --sampled_until=0.85 --value_residual=true
 ```
 
-Any field of `Config` in `train.py` can be set with `--field=value`. Results are appended to `results.jsonl`, and logs
+Any field of `Config` in `train.py` can be set with `--field=value`. Results are appended to `results/pretrain.jsonl`, and logs
 and the final model go to `training_runs/<name>/`.
 
 The current model, end to end:
@@ -231,6 +231,9 @@ python chat.py ../training_runs/rl-abstain-v3/final.pt                        # 
 ├── posteval.py       - The full post-training table for a checkpoint
 └── budget.py         - Post-training GPU time along a checkpoint's lineage
 ```
+
+`results/` holds the machine-readable record of every run (one JSONL file per kind of run, described in
+[results/README.md](results/README.md)); [RESULTS.md](RESULTS.md) is the written account.
 
 The original arXiv/PubMed pipeline (EDA notebook, preprocessing, tokenizer, data loader and training loop) is on the
 `simon` branch.

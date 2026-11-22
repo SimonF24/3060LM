@@ -1,7 +1,7 @@
 """
 Post-training GPU time used by a checkpoint's lineage, against the 24-hour budget. Follows each stage's init back to
-the pretrained base, summing every stage's training and eval time (sft_results.jsonl, rl_results.jsonl, which carry
-time over resumes) plus the relabelling behind any SFT or RL replay trained on relabelled QA (relabel_results.jsonl). Time lost to a
+the pretrained base, summing every stage's training and eval time (results/sft.jsonl, results/rl.jsonl, which carry
+time over resumes) plus the relabelling behind any SFT or RL replay trained on relabelled QA (results/relabel.jsonl). Time lost to a
 crash after the last checkpoint isn't in these files; the supervisor logs show it.
 
 Before starting a new stage from a checkpoint, check what's left: python budget.py rl-v3
@@ -23,8 +23,8 @@ def load(name: str) -> list[dict]:
 
 def lineage(stage: str) -> list[tuple[str, float]]:
     """(stage, minutes) from the given stage back to the first post-training stage."""
-    runs = {r["name"]: r for r in load("sft_results.jsonl") + load("rl_results.jsonl")}  # the last record of a name wins
-    relabels = {r["out"]: r for r in load("relabel_results.jsonl")}
+    runs = {r["name"]: r for r in load("results/sft.jsonl") + load("results/rl.jsonl")}  # the last record of a name wins
+    relabels = {r["out"]: r for r in load("results/relabel.jsonl")}
     chain = []
     while stage in runs:
         r = runs[stage]

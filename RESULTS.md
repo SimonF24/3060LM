@@ -3,7 +3,7 @@
 Each run trains for a fixed **45 minutes** of wall-clock time on the RTX 3060, then reports bits-per-byte
 (BPB) on fixed held-out val text: 2M tokens each of FineWeb-Edu and FineMath-4+, at 512 context.
 **Score = weighted BPB** (70% FineWeb-Edu / 30% FineMath, the same as the training mix). Lower is better.
-Full configs and metrics for every run are in `results.jsonl`.
+Full configs and metrics for every run are in `results/pretrain.jsonl`.
 
 | # | Change | Weighted BPB | FineWeb-Edu | FineMath | Params | Tokens | tok/s |
 |---|--------|-------------:|------------:|---------:|-------:|-------:|------:|
@@ -248,10 +248,10 @@ verified, so some are wrong.
 - Scale was what sft-math lacked: with about 100x the problems, GSM8K is 5.7x sft-math's and 2.8x rl-math's, and
   SVAMP, which isn't in TinyGSM's style, is 2.1x rl-math's, without any RL yet.
 - Chat val loss rises 0.055, so the 20k replay conversations don't fully protect general chat.
-- The run's own SVAMP score (3.9%, in sft_results.jsonl) is wrong: the Python tool capped its worker's memory at
+- The run's own SVAMP score (3.9%, in results/sft.jsonl) is wrong: the Python tool capped its worker's memory at
   1GB, but a worker started from a script that imports torch already maps more than that, so calls began failing
   with SystemError partway through the eval. The cap is now the worker's current size plus 1GB, and the scores above
-  are a rescore with the fixed tool (in benchmarks.jsonl). The training data wasn't affected (96.4% of solutions run
+  are a rescore with the fixed tool (in results/benchmarks.jsonl). The training data wasn't affected (96.4% of solutions run
   with the fix vs 96.3%).
 
 ### RL from the TinyGSM pilot (`rl-tinygsm`)
@@ -579,7 +579,7 @@ correct no model is right often enough to beat -0.25 by answering more. The pena
 A plain repeat of the second model's post-training on the third model's base (long-640: tokenizer v2, mix 23a, 16×640,
 mid-training), for comparison: the same SFT data (re-tokenized; 1.341B tokens instead of 1.404B), the same math RL,
 relabelling from the RL model's greedy answers (TriviaQA 13.2% correct, NQ 5.0%), abstention SFT and short math RL,
-all at the second model's settings. Every stage keeps its checkpoint. Scores from posteval.py (posttrain.jsonl); the
+all at the second model's settings. Every stage keeps its checkpoint. Scores from posteval.py (results/posttrain.jsonl); the
 data build ran out of memory while building val again, and val was copied from sft-downstream1024-v2 (the same 2,000
 smol-smoltalk test conversations, same tokenizer).
 
