@@ -168,17 +168,19 @@ python train.py --name=my-run --compile=true --warmup_steps=200 --warmdown_frac=
 Any field of `Config` in `train.py` can be set with `--field=value`. Results are appended to `results.jsonl`, and logs
 and the final model go to `training_runs/<name>/`.
 
-The current model, end to end. The post-training datasets (smol-smoltalk, GSM8K, SVAMP, TinyGSM shards 0-11, SQuAD,
-TriviaQA, NQ open, DPR Wikipedia) are downloaded into `data/raw/` from the Hugging Face Hub by hand for now.
+The current model, end to end:
 
 ```bash
+# Data: pretraining shards, then the post-training and eval sets (about 7.7 GB) and the search index
+python download_data.py --all && python download_data.py --model3 && python download_data.py --posttrain
+python search.py --build
+
 # Pretraining data: tokenizer v2, then the mix
-python download_data.py --all && python download_data.py --model3
 python prepare_data.py --train_tokenizer=stem32k-v2 --tokenizer_sources=fineweb-edu,finemath,climbmix,python-edu
 python prepare_data.py --out=data/tokenized-v2 --tokenizer=tokenizer/stem32k-v2.json \
     --sources=fineweb-edu,finemath,climbmix,python-edu --max_files=fineweb-edu:2,finemath:4
 python prepare_data.py --out=data/tokenized-v2 --tokenizer=tokenizer/stem32k-v2.json --neutral
-python qa.py --demos && python qa.py --reading   # search and reading demonstrations (needs python search.py --build)
+python qa.py --demos && python qa.py --reading   # search and reading demonstrations
 python prepare_sft.py --out=midtrain24-src --seq_len=1024 --reading=1 --tinygsm_shards=1 --tinygsm_start=100 \
     --tinygsm_groups=480 --smoltalk_start=5 --smoltalk_groups=150 --gsm8k_repeats=0 --tokenizer=tokenizer/stem32k-v2.json
 python prepare_data.py --from_sft=midtrain24-src --name=midtrain24 --tokenizer=tokenizer/stem32k-v2.json --out=data/tokenized-v2
@@ -213,7 +215,7 @@ python chat.py ../training_runs/rl-abstain-v3/final.pt                        # 
 
 ```
 3060lm/
-├── download_data.py  - Download pretraining dataset shards
+├── download_data.py  - Download the pretraining shards and the post-training and eval data
 ├── prepare_data.py   - Train tokenizers and tokenize pretraining data (and chat-format data for mid-training)
 ├── model.py          - Model architecture (attention, plus the shelved recurrent mixers), generation cache
 ├── train.py          - Pretraining harness, optimizers (batched Muon) and BPB evaluation

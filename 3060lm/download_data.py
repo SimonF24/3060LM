@@ -5,6 +5,9 @@ By default this fetches only the shards the speedruns use (about 3 GB).
 Pass --all for the full set (about 10 GB), which is meant for the long final run.
 Pass --candidates for the shards of the data comparison speedruns (about 1.9 GB): ClimbMix, Cosmopedia v2 and
 python-edu. Pass --model3 for the third model's ClimbMix and python-edu shards (about 1.6 GB more).
+Pass --posttrain for the post-training and evaluation data: smol-smoltalk, GSM8K, SVAMP, TinyGSM shards 0-11, SQuAD,
+TriviaQA, NQ open, and the DPR Wikipedia passages for the search tool (about 7.7 GB in all; index them afterwards
+with python search.py --build).
 """
 from pathlib import Path
 import sys
@@ -35,10 +38,41 @@ MODEL3_SHARDS = [
     *[("karpathy/climbmix-400b-shuffle", f"shard_{i:05d}.parquet") for i in range(15)],
     *[("Avelina/python-edu-cleaned", f"data/train-{i:05d}-of-00027.parquet") for i in range(3)],
 ]
+# (repo, file, directory under data/raw), at the paths the post-training scripts read
+POSTTRAIN_FILES = [
+    *[("HuggingFaceTB/smol-smoltalk", f"data/train-{i:05d}-of-00004.parquet", "smol-smoltalk") for i in range(4)],
+    ("HuggingFaceTB/smol-smoltalk", "data/test-00000-of-00001.parquet", "smol-smoltalk"),
+    *[("openai/gsm8k", f"main/{split}-00000-of-00001.parquet", "gsm8k") for split in ["train", "test"]],
+    *[("ChilleD/SVAMP", f"data/{split}-00000-of-00001.parquet", "svamp") for split in ["train", "test"]],
+    *[("TinyGSM/TinyGSM", f"data/train-{i:05d}-of-00017.parquet", "tinygsm") for i in range(12)],
+    *[("rajpurkar/squad", f"plain_text/{split}-00000-of-00001.parquet", "squad") for split in ["train", "validation"]],
+    *[("mandarjoshi/trivia_qa", f"unfiltered.nocontext/{split}-00000-of-00001.parquet", "triviaqa")
+      for split in ["train", "validation"]],
+    *[("google-research-datasets/nq_open", f"nq_open/{split}-00000-of-00001.parquet", "nq_open")
+      for split in ["train", "validation"]],
+]
+# The 21M 100-word Wikipedia passages (December 2018) from the DPR release, which search.py indexes
+WIKI_DPR_URL = "https://dl.fbaipublicfiles.com/dpr/wikipedia_split/psgs_w100.tsv.gz"
 SPEEDRUN_SHARDS = [fineweb(0), finemath(0), finemath(1)]
 EXTRA_SHARDS = [fineweb(1), fineweb(2), fineweb(3), *[finemath(i) for i in range(2, 7)]]
 
+def download_posttrain():
+    import urllib.request
+    for repo, filename, directory in POSTTRAIN_FILES:
+        path = hf_hub_download(repo, filename, repo_type="dataset", local_dir=RAW / directory)
+        print("done", path, flush=True)
+    path = RAW / "wiki_dpr/psgs_w100.tsv.gz"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        urllib.request.urlretrieve(WIKI_DPR_URL, path.with_suffix(".part"))
+        path.with_suffix(".part").replace(path)
+    print("done", path, flush=True)
+
+
 if __name__ == "__main__":
+    if "--posttrain" in sys.argv:
+        download_posttrain()
+        sys.exit()
     shards = SPEEDRUN_SHARDS + (EXTRA_SHARDS if "--all" in sys.argv else [])
     if "--candidates" in sys.argv:
         shards = CANDIDATE_SHARDS
