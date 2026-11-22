@@ -267,8 +267,7 @@ def main():
             loss = policy_loss(model, sequences[b:b + cfg.micro_batch], n_tokens, reference, cfg.kl_beta)
             loss.backward()
             loss_sum += loss.item()
-        if sequences:
-            torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+        rl_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip).item() if sequences else 0.0
         replay_sum = None
         if replay is not None:
             # Clipped separately, so a large supervised gradient can't shrink the RL update through a shared clip
@@ -276,7 +275,10 @@ def main():
             for optimizer, _ in optimizers:
                 optimizer.zero_grad(set_to_none=True)
             replay_sum = replay_loss(step)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+            # Norms before clipping: with Adam, only the replay's size relative to the RL gradient matters, so these
+            # show what replay_weight really does (when the replay's clipped norm dwarfs the RL's, halving it changes little)
+            replay_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip).item()
+            writer.add_scalar("train/replay_grad_norm", replay_norm, step + 1)
             for p, g in zip(model.parameters(), rl_grads):
                 if p.grad is not None:
                     p.grad.mul_(cfg.replay_weight)
@@ -285,6 +287,7 @@ def main():
                 elif g is not None:
                     p.grad = g
             writer.add_scalar("train/replay_loss", replay_sum, step + 1)
+        writer.add_scalar("train/rl_grad_norm", rl_norm, step + 1)
         if sequences or replay is not None:
             for optimizer, _ in optimizers:
                 optimizer.step()
@@ -309,7 +312,7 @@ def main():
         writer.add_scalar("train/reply_tokens", sum(lengths) / len(lengths), step + 1)
         print(f"step {step + 1}/{cfg.steps} | reward {task_rewards} | groups with signal {signal}/{cfg.problems} | "
               f"tokens {sum(lengths) / len(lengths):.0f} | calls {calls:.1f} | ended {sum(r['ended'] for r in replies) / len(replies):.0%} | "
-              f"loss {loss_sum:+.4f} | " + (f"replay {replay_sum:.3f} | " if replay_sum is not None else "") + f"gen {t_gen:.0f}s train {time.perf_counter() - t0 - t_gen:.0f}s | "
+              f"loss {loss_sum:+.4f} | " + f"grad norm {rl_norm:.3f} | " + (f"replay {replay_sum:.3f} (grad norm {replay_norm:.3f}) | " if replay_sum is not None else "") + f"gen {t_gen:.0f}s train {time.perf_counter() - t0 - t_gen:.0f}s | "
               f"{(time.perf_counter() - t_start) / 60:.1f} min", flush=True)
 
         if (step + 1) % cfg.eval_every == 0 or step + 1 == cfg.steps:

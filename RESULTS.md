@@ -655,6 +655,14 @@ falls from 8.5% to 2.0% by step 50 and stays at 2-3% (wrong 19.2% → 5-7%).
   abstaining (TriviaQA correct 8.5% → 2.0%).
 - Not better overall, so rl-abstain-v3 stays the current model. A lower replay weight or fewer rows per step would
   trade some of the abstention back for math.
+
+At replay weight 0.5 (`rl-replay05-v3`; 5.2 h, slowed by other jobs on the CPU, lineage 21.2 h): GSM8K 39.35%, SVAMP
+54.2%, TriviaQA 5.95 / 91.1 / 2.95% (score +0.030, the same as weight 1), NQ 1.0 / 96.9 / 2.1%, chat val loss 1.5808,
+reading with the paragraph handed 24.9 / 57.2 / 17.9%. Everything but math matches weight 1, and GSM8K's +2.0 points is
+within 1.5 standard errors. Measured afterwards on sft-v3: before clipping, the replay gradient's norm is about 0.26
+and the RL gradient's about 0.06, so neither is clipped and the replay is 4-5 times the RL gradient at weight 1 and
+still twice it at 0.5. Adam normalizes the update's size, so only that ratio matters, and halving it left the replay
+in charge. rl.py now logs both norms. Weight 0.2 puts them about level.
 ## Notes
 
 - **20a-c (data comparison):** each run is scored on the same FineWeb-Edu / FineMath val text as before, which favors
