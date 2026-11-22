@@ -56,7 +56,8 @@ seed before it's accepted.
    the 21M Wikipedia passages on disk (hide an entity, ask for it) are unlimited and need no teacher. Also score
    reading with normalized F1, since exact match counts near misses as wrong.
 3. **Abstention replay inside math RL.** Tried (rl-replay-v3, RESULTS.md): at weight 1 and 64 rows per step it holds
-   abstention (TriviaQA precision 67% vs 60%) but costs 3.1 points of GSM8K. Weight 0.5 changed little (the replay gradient is 4-5 times the RL's); next is 0.2.
+   abstention (TriviaQA precision 67% vs 60%) but costs 3.1 points of GSM8K. At weight 0.2 GSM8K is level (39.8% vs 40.4%) and QA is the same at every weight:
+   fewer wrong answers and fewer correct ones, the same score, one stage and 1.1 h less. Done; a tie.
    **A small penalty for abstaining.** With -0.25 for "I don't know" instead of 0 (and -1 for wrong), answering pays
    above 37.5% confidence instead of 50%, which pushes against the over-abstaining seen so far. Use it as the abstention
    reward in any QA RL (this replay variant included) and as the threshold for relabelling with samples (answer if right

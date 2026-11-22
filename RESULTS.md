@@ -663,6 +663,29 @@ within 1.5 standard errors. Measured afterwards on sft-v3: before clipping, the 
 and the RL gradient's about 0.06, so neither is clipped and the replay is 4-5 times the RL gradient at weight 1 and
 still twice it at 0.5. Adam normalizes the update's size, so only that ratio matters, and halving it left the replay
 in charge. rl.py now logs both norms. Weight 0.2 puts them about level.
+
+At weight 0.2 (`rl-replay02-v3`; 4.5 h, lineage 20.3 h) the replay's gradient norm is 0.22-0.28 before weighting
+against the RL's 0.07-0.09, so the weighted replay is 0.6-0.8 times the RL gradient:
+
+| | rl-abstain-v3 (four stages) | replay weight 1 | weight 0.5 | weight 0.2 |
+|---|---:|---:|---:|---:|
+| GSM8K (± 1.35) | **40.41%** | 37.30% | 39.35% | 39.80% |
+| SVAMP | 55.1% | **56.8%** | 54.2% | 55.5% |
+| TriviaQA: correct / abstain / wrong | **7.5** / 87.6 / 4.9% | 5.95 / 91.1 / 2.95% | 5.95 / 91.1 / 2.95% | 5.85 / 91.2 / **2.95%** |
+| TriviaQA score (0, and -0.25 for abstaining) | +0.027, **-0.193** | +0.030, -0.198 | +0.030, -0.198 | +0.029, -0.199 |
+| Precision when answering TriviaQA | 60% | 67% | 67% | 66% |
+| NQ: correct / abstain / wrong | 1.3 / 95.6 / 3.1% | 1.0 / 97.2 / 1.9% | 1.0 / 96.9 / 2.1% | 1.0 / 96.9 / 2.1% |
+| Reading, paragraph handed: correct | 22.1% | 24.8% | 24.9% | 25.9% |
+| Chat val loss | 1.6121 | 1.5807 | 1.5808 | 1.5809 |
+| Post-training GPU time | 21.4 h | 20.7 h | 21.2 h | **20.3 h** |
+
+- QA comes out the same at every weight: the abstention labels are learned in the first 50 steps (TriviaQA correct
+  8.5% → 2.0-2.2% at every weight) and math RL doesn't move them afterwards. The weight only changes math, and at 0.2
+  GSM8K is within half a standard error of rl-abstain-v3.
+- Against rl-abstain-v3, weight 0.2 is a trade rather than a win: 2 points fewer wrong TriviaQA answers for 1.65 fewer
+  correct ones, the same TriviaQA score (slightly lower with -0.25 for abstaining), better chat loss, better reading
+  with the paragraph handed, in one stage and 1.1 h less. rl-abstain-v3 stays the current model; the replay is the
+  simpler pipeline at the same quality.
 ## Notes
 
 - **20a-c (data comparison):** each run is scored on the same FineWeb-Edu / FineMath val text as before, which favors
