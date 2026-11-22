@@ -81,9 +81,9 @@ Math RL on GSM8K is the core of post-training; code has no RL and no eval yet. E
 for unfinished replies (the lowest reward, since rl-v3 learned to ramble after answering) and its gradient-norm
 logging. In order:
 
-1. **A code eval.** HumanEval (164 problems) and MBPP's test split (500), run against their unit tests in the Python
-   sandbox (pytool.py), pass@1 with greedy replies. Expect low single digits at 84M parameters; the point is where we
-   stand, and whether item 5 has any signal to start from. Report it with posteval.py's table.
+1. ~~**A code eval.**~~ Done (codeeval.py, RESULTS.md): HumanEval 4.9%, MBPP 4.6% for rl-abstain-v3 (0.6% and 2.0%
+   for the second model, without code pretraining). Sampled at temperature 1, 43 of MBPP's 374 training problems pass
+   at least once in 16 tries, too few for item 5 as planned.
 2. **Code output prediction as an RL task.** A short program, and the model says what it prints (CRUXEval-style),
    checked by running the program. Programs can be generated without limit (templates over arithmetic, strings, lists,
    loops and conditionals, filtered to those that run quickly and print one short line), the reward is exact, and it's
@@ -99,8 +99,8 @@ logging. In order:
    multi-step word problems with computed answers (more steps and quantities than GSM8K) are the realistic next level,
    and a curriculum by step count could keep the reward from going to zero.
 5. **Code generation with tests.** MBPP's training split (374 problems) plus generated function-writing tasks with
-   tests, rewarded by passing them. With pass rates near zero there's no RL signal, so only if item 1 shows the model
-   passes sometimes; otherwise SFT on code first (python-edu style solutions to the generated tasks).
+   tests, rewarded by passing them. MBPP alone gives signal on only 43 problems (item 1), so this needs generated
+   function-writing tasks with tests, or code SFT first (solutions to the generated tasks).
 
 ## Retrieval instead of memorization
 

@@ -686,6 +686,25 @@ against the RL's 0.07-0.09, so the weighted replay is 0.6-0.8 times the RL gradi
   correct ones, the same TriviaQA score (slightly lower with -0.25 for abstaining), better chat loss, better reading
   with the paragraph handed, in one stage and 1.1 h less. rl-abstain-v3 stays the current model; the replay is the
   simpler pipeline at the same quality.
+## Code eval (`codeeval.py`)
+
+HumanEval (164) and MBPP's test split (500), pass@1 from greedy replies. HumanEval's prompt goes in a code block
+after "Complete the following Python function."; MBPP's task text comes with its three tests, as in the MBPP paper.
+The first code block of the reply is run against the tests in its own `python -I` process with memory, CPU-time and
+file-size limits and a 10 s timeout. All 664 reference solutions pass the harness and stub solutions fail.
+
+| | HumanEval | MBPP test |
+|---|---:|---:|
+| rl-abstain (second model; base with almost no code) | 0.6 ± 0.6% | 2.0 ± 0.6% |
+| rl-abstain-v3 (third model; 15% python-edu in pretraining) | **4.9 ± 1.7%** | **4.6 ± 0.9%** |
+
+- Code in pretraining shows here, where it didn't on math: with the same post-training data, the third model passes
+  8 HumanEval problems against 1, and more than twice as many MBPP problems. Both write a code block in more than 99%
+  of replies, so the failures are the code: wrong logic, or on MBPP a function name other than the one the tests call.
+- RL signal for code generation: 16 samples at temperature 1 for each of MBPP's 374 training problems pass 1.8% of
+  the time; 43 problems (11.5%) pass at least once, and those are the only groups GRPO learns from (GSM8K gives signal
+  in about 60% of groups). That's too few problems for code-generation RL on MBPP alone, so code output prediction
+  (generated programs, unlimited) or code SFT comes first.
 ## Notes
 
 - **20a-c (data comparison):** each run is scored on the same FineWeb-Edu / FineMath val text as before, which favors

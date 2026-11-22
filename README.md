@@ -30,6 +30,7 @@ correctly, 4.9% wrongly, and says "I don't know" to the rest, so it's right 60% 
 | SVAMP (all 1,000, never trained on) | 51.6% | 55.8% | 55.1% |
 | TriviaQA with search: correct / wrong | 0.0 / 0.8% | 7.5 / 7.8% | 7.5 / **4.9%** |
 | Precision when answering TriviaQA | | 49% | **60%** |
+| HumanEval / MBPP (pass@1) | | 0.6 / 2.0% | **4.9 / 4.6%** |
 | Post-training GPU time | 21.0 h | 24.0 h | **21.4 h** |
 
 The math relies on TinyGSM, 12M grade-school problems with Python solutions written by GPT-3.5, used for SFT after
