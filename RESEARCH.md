@@ -55,29 +55,51 @@ seed before it's accepted.
    (NewsQA, TriviaQA and NQ with evidence, HotpotQA, SearchQA) is several times larger, and cloze questions made from
    the 21M Wikipedia passages on disk (hide an entity, ask for it) are unlimited and need no teacher. Also score
    reading with normalized F1, since exact match counts near misses as wrong.
-3. **A wider RL problem pool.** RL sees GSM8K's 7,473 training problems for 1.7 epochs, and its effect on SVAMP is
-   inconsistent (-1.7 points in rl-tinygsm8, +5.5 in rl-v2). Add generated problems with computed answers, TinyGSM
-   problems (answer from the executed solution) and other checkable sets. SVAMP stays held out, which rules out
-   ASDiv-A as is: SVAMP was built by varying ASDiv-A problems. Any outside set (ASDiv, MAWPS) goes through the same
-   10-gram decontamination against GSM8K test and SVAMP as TinyGSM.
-4. **Abstention replay inside math RL.** Tried (rl-replay-v3, RESULTS.md): at weight 1 and 64 rows per step it holds
+3. **Abstention replay inside math RL.** Tried (rl-replay-v3, RESULTS.md): at weight 1 and 64 rows per step it holds
    abstention (TriviaQA precision 67% vs 60%) but costs 3.1 points of GSM8K. Weight 0.5 changed little (the replay gradient is 4-5 times the RL's); next is 0.2.
    **A small penalty for abstaining.** With -0.25 for "I don't know" instead of 0 (and -1 for wrong), answering pays
    above 37.5% confidence instead of 50%, which pushes against the over-abstaining seen so far. Use it as the abstention
    reward in any QA RL (this replay variant included) and as the threshold for relabelling with samples (answer if right
    in at least 37.5% of them). Greedy-only relabelling doesn't use the reward values. The score at -0.25 is reported as
    `score_025` beside the +1 / 0 / -1 one (RESULTS.md, after rl-abstain).
-5. **All of TinyGSM, on a base pretrained with code.** The TinyGSM paper reports about 63% on GSM8K at 125M
+4. **All of TinyGSM, on a base pretrained with code.** The TinyGSM paper reports about 63% on GSM8K at 125M
    parameters with all 12.3M problems (recalled, not re-read; its models were pretrained on code, and its headline
    results pair the generator with a separate verifier, so check which setup the 125M figure is before relying on
    it). 41% is probably not this size's limit either way.
-6. **Bidirectional prompt attention in SFT (prefix-LM).** Let prompt tokens attend to each other in both directions,
+5. **Bidirectional prompt attention in SFT (prefix-LM).** Let prompt tokens attend to each other in both directions,
    so the passage is read knowing the question, and keep generation causal. A mask change, applied in SFT only, on a
    base pretrained causally. Test on SQuAD reading with the question first and last, and on GSM8K. Cheap enough to
    belong here; the full version with a matching pretraining objective is under research ideas.
 
 **Low priority:** a quality curriculum (order FineWeb-Edu by its edu score, or save the top scores for the warmdown).
 Needs re-tokenizing with scores, and mix annealing alone tied (17a).
+
+### RL with verifiable rewards (math and code)
+
+Math RL on GSM8K is the core of post-training; code has no RL and no eval yet. Every task here uses rl.py's reward
+for unfinished replies (the lowest reward, since rl-v3 learned to ramble after answering) and its gradient-norm
+logging. In order:
+
+1. **A code eval.** HumanEval (164 problems) and MBPP's test split (500), run against their unit tests in the Python
+   sandbox (pytool.py), pass@1 with greedy replies. Expect low single digits at 84M parameters; the point is where we
+   stand, and whether item 5 has any signal to start from. Report it with posteval.py's table.
+2. **Code output prediction as an RL task.** A short program, and the model says what it prints (CRUXEval-style),
+   checked by running the program. Programs can be generated without limit (templates over arithmetic, strings, lists,
+   loops and conditionals, filtered to those that run quickly and print one short line), the reward is exact, and it's
+   much easier than writing code, so a small model gets signal. It trains the skill the math tool relies on: reading
+   code and tracking state. Mix it into math RL as a second task (rl.py --tasks already mixes tasks) and check that
+   GSM8K doesn't drop. Keep a fixed held-out set of generated programs as its eval.
+3. **A wider math problem pool.** RL sees GSM8K's 7,473 training problems for 1.7 epochs, and its effect on SVAMP is
+   inconsistent (-1.7 points in rl-tinygsm8, +5.5 in rl-v2). Add generated problems with computed answers, TinyGSM
+   problems (answer from the executed solution) and other checkable sets. SVAMP stays held out, which rules out
+   ASDiv-A as is: SVAMP was built by varying ASDiv-A problems. Any outside set (ASDiv, MAWPS) goes through the same
+   10-gram decontamination against GSM8K test and SVAMP as TinyGSM.
+4. **Harder multi-step math.** MATH-style competition problems are probably out of reach at this size. Generated
+   multi-step word problems with computed answers (more steps and quantities than GSM8K) are the realistic next level,
+   and a curriculum by step count could keep the reward from going to zero.
+5. **Code generation with tests.** MBPP's training split (374 problems) plus generated function-writing tasks with
+   tests, rewarded by passing them. With pass rates near zero there's no RL signal, so only if item 1 shows the model
+   passes sometimes; otherwise SFT on code first (python-edu style solutions to the generated tasks).
 
 ## Retrieval instead of memorization
 
@@ -130,7 +152,7 @@ against attention's 58k. The code (`mixer=recurrent|deltanet`, `attention_layers
    SQuAD, where the answer's sentence is known. Recurrent models are known to recall much better when shown the context
    twice, so a targeted reread should help. With 1, this is the full alternative to attention: a recurrent state by
    default and exact lookup only when asked for.
-3. **Bidirectional pretraining.** The full version of practical post-training item 6: pretrain with random
+3. **Bidirectional pretraining.** The full version of practical post-training item 5: pretrain with random
    prefix/continuation splits, prefix read in both directions. The prefix tokens get no next-token loss, so it learns
    less per GPU-hour.
 
@@ -150,7 +172,7 @@ Multi-token prediction is the cheap version of this and sits with the speedrun i
 
 - **Encoder-decoder pretraining.** The decoder still cross-attends to every encoder position for each output token;
   decoding from a single context vector is the pre-2015 sequence-to-sequence design, whose bottleneck attention
-  removed. What an encoder adds is bidirectional reading of the input, which items 6 and 3 test more cheaply.
+  removed. What an encoder adds is bidirectional reading of the input, which post-training item 5 and research item 3 test more cheaply.
   Pretraining documents have no input/output split, and chat with tool output mid-answer blurs it.
 - **Diffusion language models (LLaDA and others).** They generate and revise the whole answer in parallel, but need
   noticeably more training compute than autoregressive models to reach the same quality.
