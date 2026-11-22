@@ -140,7 +140,7 @@ size, data mix and mid-training were decided on 3-hour runs and a short downstre
 | SFT | <a href="https://huggingface.co/datasets/HuggingFaceTB/smol-smoltalk">smol-smoltalk</a> (chat), <a href="https://huggingface.co/datasets/TinyGSM/TinyGSM">TinyGSM</a> (GPT-3.5-written Python solutions, decontaminated), SQuAD v1.1 (reading), search demonstrations for TriviaQA and NQ training questions |
 | RL | GSM8K's training split |
 | Search corpus | The DPR Wikipedia passages (21M, December 2018), indexed with BM25 (tantivy) |
-| Evaluation | GSM8K test, SVAMP, TriviaQA and NQ validation, SQuAD validation, HellaSwag, PIQA, ARC |
+| Evaluation | GSM8K test, SVAMP, TriviaQA and NQ validation, SQuAD validation, HumanEval, MBPP test, HellaSwag, PIQA, ARC |
 
 The first 5,000 documents of each pretraining source are held out for validation, plus a neutral Wikipedia set that no
 mix trains on. The project originally used the
@@ -228,6 +228,7 @@ python chat.py ../training_runs/rl-abstain-v3/final.pt                        # 
 ├── search.py         - BM25 index and search over the Wikipedia passages
 ├── qa.py             - Search demonstrations, reading data, QA and reading evals, relabelling for abstention
 ├── rl.py             - RL with verifiable rewards (math, QA, supervised replay)
+├── codeeval.py       - HumanEval and MBPP, with the tests run in a separate limited process
 ├── posteval.py       - The full post-training table for a checkpoint
 └── budget.py         - Post-training GPU time along a checkpoint's lineage
 ```

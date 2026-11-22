@@ -6,7 +6,7 @@ Pass --all for the full set (about 10 GB), which is meant for the long final run
 Pass --candidates for the shards of the data comparison speedruns (about 1.9 GB): ClimbMix, Cosmopedia v2 and
 python-edu. Pass --model3 for the third model's ClimbMix and python-edu shards (about 1.6 GB more).
 Pass --posttrain for the post-training and evaluation data: smol-smoltalk, GSM8K, SVAMP, TinyGSM shards 0-11, SQuAD,
-TriviaQA, NQ open, and the DPR Wikipedia passages for the search tool (about 7.7 GB in all; index them afterwards
+TriviaQA, NQ open, HumanEval, MBPP, and the DPR Wikipedia passages for the search tool (about 7.7 GB in all; index them afterwards
 with python search.py --build).
 """
 from pathlib import Path
@@ -50,6 +50,8 @@ POSTTRAIN_FILES = [
       for split in ["train", "validation"]],
     *[("google-research-datasets/nq_open", f"nq_open/{split}-00000-of-00001.parquet", "nq_open")
       for split in ["train", "validation"]],
+    ("openai/openai_humaneval", "openai_humaneval/test-00000-of-00001.parquet", "humaneval"),
+    *[("google-research-datasets/mbpp", f"full/{split}-00000-of-00001.parquet", "mbpp") for split in ["train", "test"]],
 ]
 # The 21M 100-word Wikipedia passages (December 2018) from the DPR release, which search.py indexes
 WIKI_DPR_URL = "https://dl.fbaipublicfiles.com/dpr/wikipedia_split/psgs_w100.tsv.gz"

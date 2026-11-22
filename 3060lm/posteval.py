@@ -1,8 +1,8 @@
 """
 The post-training table for a chat checkpoint, as in RESULTS.md's second-model section: GSM8K and SVAMP with the Python
 tool, SQuAD reading with the paragraph handed (first 2,000) and with real BM25 results that contain an answer,
-TriviaQA (first 2,000) and NQ (all 3,610) with search and the +1 / 0 / -1 score, chat val loss on an SFT set's val
-split, and the log-probability benchmarks. Results are appended to results/posttrain.jsonl.
+TriviaQA (first 2,000) and NQ (all 3,610) with search and the +1 / 0 / -1 score, HumanEval and MBPP (codeeval.py),
+chat val loss on an SFT set's val split, and the log-probability benchmarks. Results are appended to results/posttrain.jsonl.
 
 Chat val loss is per token, so it compares only between models with the same tokenizer.
 
@@ -17,6 +17,7 @@ import numpy as np
 import torch
 
 from chat import evaluate_math, model_tokenizer
+from codeeval import evaluate_code
 from evaluate import FILES, load_model, score_benchmark
 from qa import evaluate_qa, evaluate_reading
 from sft import val_loss
@@ -43,6 +44,8 @@ def post_eval(checkpoint: str, val_data: str) -> dict:
     result["reading_retrieved"] = drop_examples(evaluate_reading(model, tokenizer, "retrieved", limit=1000))
     result["triviaqa"] = drop_examples(evaluate_qa(model, tokenizer, "triviaqa", limit=2000))
     result["nq"] = drop_examples(evaluate_qa(model, tokenizer, "nq", limit=0))
+    for benchmark in ["humaneval", "mbpp"]:  # code, pass@1 from greedy replies (codeeval.py)
+        result[benchmark] = drop_examples(evaluate_code(model, tokenizer, benchmark))
     for name in FILES:
         result[name] = score_benchmark(model, tokenizer, name)
     result["eval_s"] = round(time.perf_counter() - t0)
