@@ -13,6 +13,7 @@ Usage: python sft.py --name=sft-704 [--init=../training_runs/long-704/final.pt] 
 from dataclasses import asdict, dataclass
 import json
 import math
+import os
 from pathlib import Path
 import time
 
@@ -148,6 +149,7 @@ def main():
         if (step + 1) % cfg.log_every == 0:
             elapsed = time.perf_counter() - t_start
             writer.add_scalar("train/loss", step_loss.item(), step + 1)
+            writer.add_scalar("train/cpu_load", os.getloadavg()[0], step + 1)  # 1-minute load average
             print(f"step {step + 1}/{total_steps} | loss {step_loss.item():.4f} | {elapsed / 60:.1f} min | "
                   f"{(step + 1 - start_step) * rows_per_step * seq_len / (elapsed - prior_s):,.0f} tok/s", flush=True)
         if (step + 1) % cfg.eval_every == 0:

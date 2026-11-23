@@ -10,6 +10,7 @@ Usage: python train.py --name=baseline --time_budget_min=45 [--any_config_field=
 from dataclasses import asdict, dataclass, field, fields
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import time
@@ -429,6 +430,7 @@ def main():
             loss_ema = loss_val if loss_ema is None else 0.9 * loss_ema + 0.1 * loss_val
             writer.add_scalar("train/loss", loss_val, tokens)
             writer.add_scalar("train/grad_norm", grad_norm.item(), tokens)
+            writer.add_scalar("train/cpu_load", os.getloadavg()[0], tokens)  # other jobs on the machine slow data and Python work
         else:
             loss_val = None
         train_time += time.perf_counter() - t0

@@ -24,6 +24,7 @@ Usage: python rl.py --name=rl-math [--init=../training_runs/sft-math/final.pt] [
 from dataclasses import asdict, dataclass, field
 import json
 import math
+import os
 from pathlib import Path
 import time
 
@@ -237,7 +238,7 @@ def main():
         model.load_state_dict(state["model"])
         for (optimizer, _), opt_state in zip(optimizers, state["optimizers"]):
             optimizer.load_state_dict(opt_state)
-        torch.cuda.set_rng_state(state["cuda_rng"])
+        torch.cuda.set_rng_state(state["cuda_rng"].cpu())  # map_location put it on the GPU
         start_step, prior_s, history = state["step"], state["train_s"], state["history"]
         print(f"Resumed from step {start_step}, {prior_s / 60:.1f} min", flush=True)
     else:
@@ -279,8 +280,17 @@ def main():
         model.train()
         n_tokens = sum(sum(trained) for _, trained, _ in sequences)
         loss_sum = 0.0
-        for b in range(0, len(sequences), cfg.micro_batch):
-            loss = policy_loss(model, sequences[b:b + cfg.micro_batch], n_tokens, reference, cfg.kl_beta)
+        # Micro-batches of at most micro_batch rows and micro_batch * 512 padded tokens, so a step of long sequences
+        # (code prompts plus long replies) splits into more passes instead of running out of memory
+        sequences.sort(key=lambda s: len(s[0]))
+        batches = []
+        for seq in sequences:
+            if batches and len(batches[-1]) < cfg.micro_batch and (len(batches[-1]) + 1) * len(seq[0]) <= cfg.micro_batch * 512:
+                batches[-1].append(seq)
+            else:
+                batches.append([seq])
+        for micro in batches:
+            loss = policy_loss(model, micro, n_tokens, reference, cfg.kl_beta)
             loss.backward()
             loss_sum += loss.item()
         rl_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip).item() if sequences else 0.0
@@ -326,6 +336,8 @@ def main():
         writer.add_scalar("train/reward", mean_reward, step + 1)
         writer.add_scalar("train/groups_with_signal", signal, step + 1)
         writer.add_scalar("train/reply_tokens", sum(lengths) / len(lengths), step + 1)
+        # 1-minute load average: other jobs on the machine slow generation, the Python tool and the step time
+        writer.add_scalar("train/cpu_load", os.getloadavg()[0], step + 1)
         print(f"step {step + 1}/{cfg.steps} | reward {task_rewards} | groups with signal {signal}/{cfg.problems} | "
               f"tokens {sum(lengths) / len(lengths):.0f} | calls {calls:.1f} | ended {sum(r['ended'] for r in replies) / len(replies):.0%} | "
               f"loss {loss_sum:+.4f} | " + f"grad norm {rl_norm:.3f} | " + (f"replay {replay_sum:.3f} (grad norm {replay_norm:.3f}) | " if replay_sum is not None else "") + f"gen {t_gen:.0f}s train {time.perf_counter() - t0 - t_gen:.0f}s | "
