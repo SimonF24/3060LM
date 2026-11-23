@@ -5,8 +5,8 @@ split), open-domain QA with search (TriviaQA's and NQ's training splits, qa.py),
 Each step samples `group` replies to each of `problems` training problems, with the tools, at temperature 1 from
 the full distribution. A math reply's reward is 1 if it ends with '#### <correct answer>' and 0 otherwise. A QA
 reply's is qa.REWARDS: +1 correct, 0 for '#### I don't know' and -1 wrong, so it pays to answer only when the model
-is more likely right than wrong. A reply that doesn't end within max_new_tokens gets 0 (math) or the wrong-answer
-reward (QA). A reply's advantage is its reward minus its group's mean, so groups where every reply
+is more likely right than wrong. A code output reply (codegen.py) gets 1 for the program's exact output after '####'. A reply
+that doesn't end within max_new_tokens gets 0 (math, code) or the wrong-answer reward (QA). A reply's advantage is its reward minus its group's mean, so groups where every reply
 scored the same give no signal. The loss
 raises the log-probability of the tokens in better-than-average replies and lowers it in worse ones. Only tokens the
 model sampled are trained (plus <|im_end|> when it chose to stop); the prompt and calculator results aren't. One
@@ -45,8 +45,9 @@ ROOT = Path(__file__).parent.parent
 class RLConfig:
     name: str = "rl"
     init: str = str(ROOT / "training_runs/sft-math/final.pt")
-    tasks: str = "math"  # "math", "qa", or "math,qa"
-    qa_fraction: float = 0.5  # with both tasks, the share of each step's problems that are QA
+    tasks: str = "math"  # any of "math", "qa" and "code" (code output prediction, codegen.py), comma-separated
+    qa_fraction: float = 0.5  # with several tasks, the share of each step's problems that are QA
+    code_fraction: float = 0.5  # with several tasks, the share of each step's problems that are code output prediction
     # The QA reward for a wrong answer by stage, as [[fraction of steps, reward], ...]. A curriculum such as
     # [[0, 0.0], [0.6, -1.0]] lets the model learn to find answers before wrong ones are penalized; evals always use
     # qa.REWARDS (+1 / 0 / -1)
@@ -96,12 +97,18 @@ def task_problems(task: str) -> list[tuple[str, object]]:
     """(question, answer) pairs: a number for math, a list of accepted answers for QA."""
     if task == "math":
         return train_problems()
+    if task == "code":
+        from codegen import load
+        return load("train")
     return load_questions("triviaqa", "train") + load_questions("nq", "train")
 
 
 def task_reward(task: str, reply_text: str, answer, qa_wrong: float = REWARDS["wrong"]) -> float:
     if task == "math":
         return reward(reply_text, answer)
+    if task == "code":
+        from codegen import reward as code_reward
+        return code_reward(reply_text, answer)
     outcome = grade(reply_text, answer)
     return qa_wrong if outcome == "wrong" else REWARDS[outcome]
 
@@ -158,9 +165,13 @@ def main():
         reference.eval().requires_grad_(False)
 
     tasks = cfg.tasks.split(",")
-    per_step = {"qa": round(cfg.problems * cfg.qa_fraction)} if len(tasks) > 1 else {tasks[0]: cfg.problems}
+    # With several tasks, QA and code take their fractions of each step's problems and the first task the rest
+    per_step = {tasks[0]: cfg.problems}
     if len(tasks) > 1:
-        per_step["math"] = cfg.problems - per_step["qa"]
+        for task, fraction in [("qa", cfg.qa_fraction), ("code", cfg.code_fraction)]:
+            if task in tasks and task != tasks[0]:
+                per_step[task] = round(cfg.problems * fraction)
+        per_step[tasks[0]] = cfg.problems - sum(v for k, v in per_step.items() if k != tasks[0])
     pools, orders = {}, {}
     rng = np.random.default_rng(cfg.seed)
     for task in tasks:
@@ -202,6 +213,11 @@ def main():
                 result = evaluate_math(model, tokenizer, benchmark, limit=limit)
                 scores[benchmark] = {k: v for k, v in result.items() if k != "examples"}
                 writer.add_scalar(f"eval/{benchmark}", result["accuracy"], step)
+        if "code" in tasks:
+            from codegen import evaluate_output
+            result = evaluate_output(model, tokenizer, limit=limit)
+            scores["code_output"] = {k: v for k, v in result.items() if k != "examples"}
+            writer.add_scalar("eval/code_output", result["accuracy"], step)
         if "qa" in tasks or replay is not None:  # replay of abstention labels: watch whether RL erodes it
             for benchmark in ["triviaqa", "nq"]:
                 # limit 0 (the final eval): the first 2,000 TriviaQA questions and all of NQ, as posteval.py
@@ -249,7 +265,7 @@ def main():
         # A reply that never ends (runs to max_new_tokens) gets its task's lowest reward whatever it contains:
         # otherwise only the first answer is graded and nothing stops the model from rambling on after it (rl-v3)
         rewards = torch.tensor([task_reward(batch[i // cfg.group][0], tokenizer.decode(r["tokens"]), batch[i // cfg.group][2],
-                                            qa_wrong) if r["ended"] else (0.0 if batch[i // cfg.group][0] == "math" else qa_wrong)
+                                            qa_wrong) if r["ended"] else (qa_wrong if batch[i // cfg.group][0] == "qa" else 0.0)
                                 for i, r in enumerate(replies)]).view(cfg.problems, cfg.group)
         advantages = (rewards - rewards.mean(1, keepdim=True)).flatten().tolist()
         sequences = []

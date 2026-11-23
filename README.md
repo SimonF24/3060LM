@@ -230,6 +230,7 @@ python chat.py ../training_runs/rl-abstain-v3/final.pt                        # 
 ├── qa.py             - Search demonstrations, reading data, QA and reading evals, relabelling for abstention
 ├── rl.py             - RL with verifiable rewards (math, QA, supervised replay)
 ├── codeeval.py       - HumanEval and MBPP, with the tests run in a separate limited process
+├── codegen.py        - Generated programs for code output prediction (RL task, eval, traced SFT demonstrations)
 ├── posteval.py       - The full post-training table for a checkpoint
 └── budget.py         - Post-training GPU time along a checkpoint's lineage
 ```

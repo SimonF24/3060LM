@@ -84,7 +84,12 @@ logging. In order:
 1. ~~**A code eval.**~~ Done (codeeval.py, RESULTS.md): HumanEval 4.9%, MBPP 4.6% for rl-abstain-v3 (0.6% and 2.0%
    for the second model, without code pretraining). Sampled at temperature 1, 43 of MBPP's 374 training problems pass
    at least once in 16 tries, too few for item 5 as planned.
-2. **Code output prediction as an RL task.** A short program, and the model says what it prints (CRUXEval-style),
+2. **Code output prediction as an RL task.** Built (codegen.py, rl.py --tasks=math,code; data in data/code, not yet
+   run). rl-abstain-v3 scores 0% on the 1,000 held-out programs and writes `####` in 0.1% of replies, so RL needs a warm
+   start: sft-code-v3 is 45k demonstrations whose replies are the program's variable changes in execution order (from
+   sys.settrace) and then `#### output`, with chat and TinyGSM replay. Plan: from sft-v3, that SFT, then the one-stage
+   math RL with abstention replay at weight 0.2 plus code (a quarter of each step's problems), against rl-replay02-v3.
+   The original idea: a short program, and the model says what it prints (CRUXEval-style),
    checked by running the program. Programs can be generated without limit (templates over arithmetic, strings, lists,
    loops and conditionals, filtered to those that run quickly and print one short line), the reward is exact, and it's
    much easier than writing code, so a small model gets signal. It trains the skill the math tool relies on: reading
