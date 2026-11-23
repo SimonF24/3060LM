@@ -73,7 +73,12 @@ seed before it's accepted.
    belong here; the full version with a matching pretraining objective is under research ideas.
 
 **Low priority:** a quality curriculum (order FineWeb-Edu by its edu score, or save the top scores for the warmdown).
-Needs re-tokenizing with scores, and mix annealing alone tied (17a).
+Needs re-tokenizing with scores, and mix annealing alone tied (17a). Easy-to-hard ordering has mostly failed in
+the literature (BabyLM 2023: the most popular strategy, rarely beating baselines), and Luo et al. (ICLR 2026, "How
+Learning Rate Decay Wastes Your Best Data") give a reason: an ascending curriculum beats shuffling at a constant
+learning rate, but decay trains least on the best data, which comes last. Their fix, a gentler decay (ending well
+above zero) plus averaging the last checkpoints, gained 1.6 benchmark points at 1.5B parameters. So the test here
+should pair the curriculum with a shorter or shallower warmdown and checkpoint averaging, not our 40% warmdown to zero.
 
 ### RL with verifiable rewards (math and code)
 
