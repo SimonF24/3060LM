@@ -46,7 +46,10 @@ ROOT = Path(__file__).parent.parent
 class RLConfig:
     name: str = "rl"
     init: str = str(ROOT / "training_runs/sft-math/final.pt")
-    tasks: str = "math"  # any of "math", "qa" and "code" (code output prediction, codegen.py), comma-separated
+    tasks: str = "math"  # any of "math", "tinygsm", "qa" and "code" (code output prediction, codegen.py), comma-separated
+    # "tinygsm": problems from TinyGSM shard 12 (never in SFT), answers from running their solutions, with 3+ steps
+    # (prepare_sft.py --rl_pool=1 builds data/math/tinygsm_rl.jsonl), rewarded like GSM8K
+    tinygsm_fraction: float = 0.5  # with several tasks, the share of each step's problems from the TinyGSM pool
     qa_fraction: float = 0.5  # with several tasks, the share of each step's problems that are QA
     code_fraction: float = 0.5  # with several tasks, the share of each step's problems that are code output prediction
     # The QA reward for a wrong answer by stage, as [[fraction of steps, reward], ...]. A curriculum such as
@@ -98,6 +101,9 @@ def task_problems(task: str) -> list[tuple[str, object]]:
     """(question, answer) pairs: a number for math, a list of accepted answers for QA."""
     if task == "math":
         return train_problems()
+    if task == "tinygsm":
+        with open(Path(__file__).parent.parent / "data/math/tinygsm_rl.jsonl") as f:
+            return [(p["question"], p["answer"]) for p in map(json.loads, f)]
     if task == "code":
         from codegen import load
         return load("train")
@@ -105,7 +111,7 @@ def task_problems(task: str) -> list[tuple[str, object]]:
 
 
 def task_reward(task: str, reply_text: str, answer, qa_wrong: float = REWARDS["wrong"]) -> float:
-    if task == "math":
+    if task in ("math", "tinygsm"):
         return reward(reply_text, answer)
     if task == "code":
         from codegen import reward as code_reward
@@ -166,10 +172,10 @@ def main():
         reference.eval().requires_grad_(False)
 
     tasks = cfg.tasks.split(",")
-    # With several tasks, QA and code take their fractions of each step's problems and the first task the rest
+    # With several tasks, QA, code and TinyGSM take their fractions of each step's problems and the first task the rest
     per_step = {tasks[0]: cfg.problems}
     if len(tasks) > 1:
-        for task, fraction in [("qa", cfg.qa_fraction), ("code", cfg.code_fraction)]:
+        for task, fraction in [("qa", cfg.qa_fraction), ("code", cfg.code_fraction), ("tinygsm", cfg.tinygsm_fraction)]:
             if task in tasks and task != tasks[0]:
                 per_step[task] = round(cfg.problems * fraction)
         per_step[tasks[0]] = cfg.problems - sum(v for k, v in per_step.items() if k != tasks[0])

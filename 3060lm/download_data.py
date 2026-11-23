@@ -45,6 +45,8 @@ POSTTRAIN_FILES = [
     *[("openai/gsm8k", f"main/{split}-00000-of-00001.parquet", "gsm8k") for split in ["train", "test"]],
     *[("ChilleD/SVAMP", f"data/{split}-00000-of-00001.parquet", "svamp") for split in ["train", "test"]],
     *[("TinyGSM/TinyGSM", f"data/train-{i:05d}-of-00017.parquet", "tinygsm") for i in range(12)],
+    # Shard 12, never in SFT: the RL problem pool (rl.py --tasks=math,tinygsm), kept apart from the SFT shards
+    ("TinyGSM/TinyGSM", "data/train-00012-of-00017.parquet", "tinygsm-rl"),
     *[("rajpurkar/squad", f"plain_text/{split}-00000-of-00001.parquet", "squad") for split in ["train", "validation"]],
     *[("mandarjoshi/trivia_qa", f"unfiltered.nocontext/{split}-00000-of-00001.parquet", "triviaqa")
       for split in ["train", "validation"]],

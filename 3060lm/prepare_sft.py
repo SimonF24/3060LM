@@ -246,5 +246,49 @@ def main():
     (OUT / "meta.json").write_text(json.dumps(meta, indent=2))
 
 
+RL_POOL = ROOT / "data/math/tinygsm_rl.jsonl"
+RL_POOL_GROUPS = 150  # 1,000-row groups of the RL shard to read; about a sixth of the rows pass the filters
+
+
+def rl_pool_part(part: int) -> list[dict]:
+    """
+    One row group of TinyGSM shard 12 (never in SFT) as RL problems: decontaminated like the SFT data, the solution run
+    for its answer, kept if that's a positive whole number (as GSM8K's are; fractional results are often the
+    generated solution's mistake) and the solution takes at least 3 arithmetic steps (most TinyGSM problems are one
+    or two, which sft-v3 nearly always gets right, so every reply in the group agrees and RL learns nothing).
+    """
+    path = RAW / "tinygsm-rl/data/train-00012-of-00017.parquet"
+    problems = []
+    for r in pq.ParquetFile(path).read_row_group(part).to_pylist():
+        if contaminated(r["question"]):
+            continue
+        reply = tinygsm_reply(r["code"])
+        if reply is None:
+            continue
+        try:
+            answer = float(reply.rsplit("#### ", 1)[1].replace(",", ""))
+        except ValueError:
+            continue
+        steps = len(re.findall(r"^\s*\w+\s*=.*[-+*/%]", r["code"], flags=re.M))
+        if answer > 0 and answer == round(answer) and steps >= 3:
+            problems.append({"question": r["question"], "answer": answer, "steps": steps})
+    return problems
+
+
+def build_rl_pool():
+    with Pool(4, initializer=limit_memory, initargs=(2 << 30,), maxtasksperchild=20) as pool:  # 4 workers: CPU is shared
+        parts = pool.map(rl_pool_part, range(RL_POOL_GROUPS))
+    problems = [p for part in parts for p in part]
+    RL_POOL.parent.mkdir(parents=True, exist_ok=True)
+    with open(RL_POOL, "w") as f:
+        for p in problems:
+            f.write(json.dumps(p) + "\n")
+    rows = RL_POOL_GROUPS * 1000
+    print(f"{len(problems):,} RL problems from {rows:,} rows ({len(problems) / rows:.0%}): {RL_POOL}")
+
+
 if __name__ == "__main__":
-    main()
+    if "rl_pool" in ARGS:  # python prepare_sft.py --rl_pool=1
+        build_rl_pool()
+    else:
+        main()
