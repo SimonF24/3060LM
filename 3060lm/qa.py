@@ -308,7 +308,7 @@ def relabel(checkpoint: str, per_dataset: int, samples: int = 0, temperature: fl
         n = len(questions)
         print(f"{name}: {n:,} questions x {samples + 1} replies in {seconds / 60:.1f} min; "
               + ", ".join(f"{k} {v / n:.1%}" for k, v in counts.items()), flush=True)
-    # GPU time of the whole relabel, which budget.py counts toward the SFT trained on these labels
+    # Wall-clock time of the whole relabel, which budget.py counts toward the SFT trained on these labels
     with open(ROOT / "results/relabel.jsonl", "a") as f:
         f.write(json.dumps({"out": out, "checkpoint": checkpoint, "per_dataset": per_dataset, "samples": samples,
                             "minutes": round((time.time() - start) / 60, 1)}) + "\n")

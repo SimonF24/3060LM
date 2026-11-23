@@ -31,6 +31,9 @@ TOKENIZED = {"tokenizer/stem32k.json": ROOT / "data/tokenized", "tokenizer/stem3
 class Config:
     name: str = "debug"
     time_budget_min: float = 45.0  # training wall-clock budget, excludes evaluation
+    # Count the process's startup (imports, model and data loading) toward the budget, as the 24-hour runs should.
+    # Off by default so speedruns stay comparable with the earlier ones, which counted training steps only.
+    count_startup: bool = False
     # If > 0, train for this many tokens instead, with the schedules following tokens rather than time: compares
     # architectures at equal data when one is slower for reasons that don't matter (an unoptimized kernel)
     token_budget_M: float = 0.0
@@ -105,6 +108,12 @@ class Config:
     ckpt_every_min: float = 0.0  # if > 0, save a resumable checkpoint to training_runs/<name>/latest.pt
     resume: bool = False  # continue from training_runs/<name>/latest.pt
     seed: int = 1337
+
+
+def process_age_s() -> float:
+    """Seconds since this process started (Linux), so startup counts toward a time budget."""
+    start_ticks = int(Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19])  # field 22, starttime
+    return float(Path("/proc/uptime").read_text().split()[0]) - start_ticks / os.sysconf("SC_CLK_TCK")
 
 
 def parse_args(cls=Config):
@@ -368,6 +377,8 @@ def main():
         if "cuda_rng" in ckpt:  # older checkpoints didn't save it
             torch.cuda.set_rng_state(ckpt["cuda_rng"].cpu())
         print(f"Resumed from step {step}, {train_time / 60:.1f} min", flush=True)
+    if cfg.count_startup:  # this process's startup, also after a resume, since the restart takes that long again
+        train_time += process_age_s()
     last_ckpt, last_eval = train_time, train_time
     # Touched every 30 seconds while training, so a watchdog can tell a hung run from a slow one
     heartbeat, last_beat = run_dir / "heartbeat", 0.0

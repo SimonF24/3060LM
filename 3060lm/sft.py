@@ -25,7 +25,7 @@ from torch.utils.tensorboard import SummaryWriter
 from chat import evaluate_math, model_tokenizer
 from qa import evaluate_qa
 from model import Transformer, TransformerConfig, cap_gpu_memory
-from train import build_optimizers, parse_args
+from train import build_optimizers, parse_args, process_age_s
 
 ROOT = Path(__file__).parent.parent
 
@@ -103,6 +103,7 @@ def main():
     print(f"{len(train_ids):,} train rows, {total_steps:,} steps of {rows_per_step} rows", flush=True)
 
     ckpt_path = run_dir / "latest.pt"
+    startup_s = process_age_s()  # imports, model and data loading count; the step-0 val loss below doesn't
     start_step, prior_s = 0, 0.0
     if cfg.resume:
         # The row order comes from the seed, so the step count is enough to continue where the run stopped
@@ -118,7 +119,7 @@ def main():
         writer.add_scalar("val/loss", initial_val, 0)
 
     heartbeat, last_beat = run_dir / "heartbeat", 0.0
-    t_start = time.perf_counter() - prior_s  # so elapsed time includes the time before a resume
+    t_start = time.perf_counter() - prior_s - startup_s  # so elapsed time includes startup and the time before a resume
     last_ckpt = time.perf_counter()
     for step in range(start_step, total_steps):
         lr_scale = min(1.0, (step + 1) / cfg.warmup_steps) * (1 - step / total_steps)

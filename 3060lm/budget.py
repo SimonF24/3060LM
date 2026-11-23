@@ -1,5 +1,6 @@
 """
-Post-training GPU time used by a checkpoint's lineage, against the 24-hour budget. Follows each stage's init back to
+Post-training time used by a checkpoint's lineage, against the 24-hour budget: wall-clock time while each training
+process runs, from process start, without the step-0 eval. Follows each stage's init back to
 the pretrained base, summing every stage's training and eval time (results/sft.jsonl, results/rl.jsonl, which carry
 time over resumes) plus the relabelling behind any SFT or RL replay trained on relabelled QA (results/relabel.jsonl). Time lost to a
 crash after the last checkpoint isn't in these files; the supervisor logs show it.

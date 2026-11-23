@@ -1,9 +1,14 @@
 # 3060LM
 
 The goal of this repo is to train the best language model possible on a home desktop with a single NVIDIA RTX 3060
-(12 GB), with two fixed GPU-time budgets: **24 hours of pretraining**, then **24 hours of post-training**. The
+(12 GB), with two fixed time budgets: **24 hours of pretraining**, then **24 hours of post-training**. Both are wall-clock
+time while a training process runs, so a step slowed by other work on the machine costs its full time. The
 post-training budget covers every stage after the pretrained checkpoint (SFT, RL, and the generation used to build
-training labels), including the evaluations built into those runs, but not separate evaluation afterwards.
+training labels), including each process's startup and the evaluations built into those runs, but not an evaluation
+before the first training step, separate evaluation afterwards, idle time between stages, or steps lost to a crash
+after the last checkpoint. Runs before November 23, 2026 (including the current model's) started the clock at the
+first training step, leaving out startup: a minute or two per stage. Pretraining counts startup with
+`--count_startup=true`, off by default so speedruns stay comparable with earlier ones.
 Inspiration includes <a href="https://github.com/karpathy/nanochat/tree/master">nanochat</a>,
 <a href="https://github.com/KellerJordan/modded-nanogpt">the NanoGPT speedrun</a>, and
 <a href="https://github.com/openai/parameter-golf/">OpenAI Parameter Golf</a>.
@@ -31,15 +36,15 @@ correctly, 4.9% wrongly, and says "I don't know" to the rest, so it's right 60% 
 | TriviaQA with search: correct / wrong | 0.0 / 0.8% | 7.5 / 7.8% | 7.5 / **4.9%** |
 | Precision when answering TriviaQA | | 49% | **60%** |
 | HumanEval / MBPP (pass@1) | | 0.6 / 2.0% | **4.9 / 4.6%** |
-| Post-training GPU time | 21.0 h | 24.0 h | **21.4 h** |
+| Post-training time | 21.0 h | 24.0 h | **21.4 h** |
 
 The math relies on TinyGSM, 12M grade-school problems with Python solutions written by GPT-3.5, used for SFT after
 10-gram decontamination against GSM8K test and SVAMP. That borrowed data is the biggest single source of the math
 score (GSM8K 1.8% with GSM8K's own solutions and a calculator, 10.9% after TinyGSM SFT, 41% after more TinyGSM and RL).
 
-GPU time in the current model (`python budget.py rl-abstain-v3`):
+Training time in the current model (`python budget.py rl-abstain-v3`):
 
-| Stage | Run | GPU time |
+| Stage | Run | Time |
 |---|---|---:|
 | Pretraining: 16×640, retrained tokenizer, web/ClimbMix/FineMath/Python mix, task-like data in the last 20% | long-640 | 24.0 h of 24 h |
 | Combined SFT (chat, TinyGSM 12 of 17 shards, SQuAD reading, search demonstrations) | sft-v3 | 14.0 h |
@@ -89,7 +94,7 @@ evaluation and profiling.
   gains need a repeat. Benchmarks are reported with standard errors.
 - **Downstream checks:** short-run pretraining scores didn't predict benchmark gains, so base-model changes are also
   judged after a short SFT, on GSM8K, SVAMP and SQuAD reading.
-- **Budget accounting:** `budget.py` sums the GPU time along a checkpoint's whole lineage, so a variant started from a
+- **Budget accounting:** `budget.py` sums the training time along a checkpoint's whole lineage, so a variant started from a
   saved stage can't quietly exceed 24 hours.
 
 ## Speedruns
@@ -193,7 +198,8 @@ python train.py --name=long-640 --compile=true --warmup_steps=200 --warmdown_fra
     --batch_size=8 --seq_len=1024 '--seq_schedule=[[0,512],[0.8,1024]]' \
     '--mix={"fineweb-edu":0.3,"climbmix":0.3,"finemath":0.25,"python-edu":0.15,"midtrain24":0}' \
     '--mix_schedule=[[0.8,{"fineweb-edu":0.195,"climbmix":0.195,"finemath":0.1625,"python-edu":0.0975,"midtrain24":0.35}]]' \
-    --data_dir=../data/tokenized-v2 --tokenizer=tokenizer/stem32k-v2.json --ckpt_every_min=30 --eval_every_min=60
+    --data_dir=../data/tokenized-v2 --tokenizer=tokenizer/stem32k-v2.json --ckpt_every_min=30 --eval_every_min=60 \
+    --count_startup=true
 
 # Post-training
 T=--tokenizer=tokenizer/stem32k-v2.json
@@ -208,7 +214,7 @@ python sft.py --name=sft-abstain-v3 --init=../training_runs/rl-v3/final.pt --dat
 python rl.py --name=rl-abstain-v3 --init=../training_runs/sft-abstain-v3/final.pt --problems=32 --steps=150
 
 python posteval.py --val_data=sft-v3 ../training_runs/rl-abstain-v3/final.pt   # the full results table
-python budget.py rl-abstain-v3                                                # post-training GPU time
+python budget.py rl-abstain-v3                                                # post-training time
 python chat.py ../training_runs/rl-abstain-v3/final.pt                        # chat in the terminal
 ```
 
@@ -232,7 +238,7 @@ python chat.py ../training_runs/rl-abstain-v3/final.pt                        # 
 ├── codeeval.py       - HumanEval and MBPP, with the tests run in a separate limited process
 ├── codegen.py        - Generated programs for code output prediction (RL task, eval, traced SFT demonstrations)
 ├── posteval.py       - The full post-training table for a checkpoint
-└── budget.py         - Post-training GPU time along a checkpoint's lineage
+└── budget.py         - Post-training time along a checkpoint's lineage
 ```
 
 `results/` holds the machine-readable record of every run (one JSONL file per kind of run, described in

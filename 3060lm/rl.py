@@ -37,7 +37,7 @@ from torch.utils.tensorboard import SummaryWriter
 from chat import END, GSM8K_DIR, PAD, evaluate_math, extract_number, generate, model_tokenizer, prompt_ids
 from model import Transformer, TransformerConfig, cap_gpu_memory
 from qa import REWARDS, evaluate_qa, grade, load_questions
-from train import build_optimizers, parse_args, stage_value
+from train import build_optimizers, parse_args, process_age_s, stage_value
 
 ROOT = Path(__file__).parent.parent
 
@@ -232,6 +232,7 @@ def main():
         return scores
 
     ckpt_path = run_dir / "latest.pt"
+    startup_s = process_age_s()  # imports, model and data loading count; the step-0 eval below doesn't
     start_step, prior_s, history = 0, 0.0, []
     if cfg.resume:
         state = torch.load(ckpt_path, map_location="cuda", weights_only=False)
@@ -246,7 +247,7 @@ def main():
         history.append({"step": 0, **evaluate(0, cfg.eval_limit)})
 
     heartbeat = run_dir / "heartbeat"
-    t_start = time.perf_counter() - prior_s
+    t_start = time.perf_counter() - prior_s - startup_s
     for step in range(start_step, cfg.steps):
         heartbeat.touch()
         lr_scale = min(1.0, (step + 1) / cfg.warmup_steps)

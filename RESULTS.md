@@ -491,7 +491,7 @@ the same 2,000 conversations, and prepare_sft.py now frees each split first.
 | NQ (3,610): correct / abstain / wrong | 0.0 / 99.9 / 0.1% | 3.9 / 79.1 / 17.1% | 4.3 / 69.1 / 26.6% |
 | Chat val loss | 1.5871 | 1.6015 | 1.6481 |
 | HellaSwag / PIQA / ARC-Easy / ARC-Challenge | 28.79 / 59.85 / 41.04 / 22.70% | 28.81 / 59.25 / 42.47 / 20.73% | 28.68 / 59.36 / 41.84 / 21.16% |
-| Post-training GPU time | 21.0 h | 17.1 h | 19.4 h |
+| Post-training time | 21.0 h | 17.1 h | 19.4 h |
 
 Math RL periodic evals (first 400): GSM8K 39.25% at step 0, 40.25-41.75% from step 50; SVAMP 50.50% at step 0,
 49.75-55.25% after.
@@ -512,7 +512,7 @@ questions greedily with search. The ones it gets right keep its reply as the tar
 and the rest get its search call and results followed by `#### I don't know`. In a 500-question pilot per dataset, the
 greedy label agreed with the majority of 8 samples at T=0.6 on 97% of questions, so labels come from the greedy reply
 only (a ninth of the cost). SFT from rl-v2 on these 50k with the search stage's replay (20k smol-smoltalk, 100k TinyGSM),
-lr 1e-4, 801 steps. GPU time: 0.14 h pilot, 0.71 h for a relabel run that crashed after its first dataset, 1.62 h
+lr 1e-4, 801 steps. Time: 0.14 h pilot, 0.71 h for a relabel run that crashed after its first dataset, 1.62 h
 relabelling, 0.87 h SFT with evals, 3.3 h in all (rl-v2's lineage is now at 22.7 of 24 h). A bug in the first full run
 labelled NQ from one T=0.6 sample instead of the greedy reply; the 491 affected labels (2%) were repaired from the saved
 replies before the SFT.
@@ -595,7 +595,7 @@ smol-smoltalk test conversations, same tokenizer).
 | NQ score (both) | -0.124, -0.326 | -0.199, -0.376 | -0.011, -0.252 | -0.018, -0.257 |
 | Chat val loss (sft-v3's val, per token: not comparable with the second model's) | 1.5796 | 1.6229 | 1.5727 | 1.6121 |
 | HellaSwag / PIQA / ARC-Easy / ARC-Challenge (acc_norm) | 30.9 / 58.4 / 39.8 / 22.4 | 31.2 / 59.1 / 39.3 / 22.6 | 31.1 / 58.4 / 39.8 / 23.1 | 31.1 / 58.9 / 40.2 / 23.9 |
-| Post-training GPU time, cumulative (budget.py) | 14.0 h | 18.1 h | 20.8 h | **21.4 h** |
+| Post-training time, cumulative (budget.py) | 14.0 h | 18.1 h | 20.8 h | **21.4 h** |
 
 Against the second model, stage by stage (second model first):
 
@@ -643,7 +643,7 @@ after step 180.
 | NQ: correct / abstain / wrong | 1.3 / 95.6 / 3.1% | 1.0 / 97.2 / 1.9% |
 | Chat val loss | 1.6121 | **1.5807** |
 | acc_norm mean | 38.5 | 38.2 |
-| Post-training GPU time (budget.py) | 21.4 h | 20.7 h |
+| Post-training time (budget.py) | 21.4 h | 20.7 h |
 
 Periodic evals (first 400): GSM8K 38.25% at step 0, 37-41% after (41.25% at steps 250 and 350); TriviaQA correct
 falls from 8.5% to 2.0% by step 50 and stays at 2-3% (wrong 19.2% → 5-7%).
@@ -677,7 +677,7 @@ against the RL's 0.07-0.09, so the weighted replay is 0.6-0.8 times the RL gradi
 | NQ: correct / abstain / wrong | 1.3 / 95.6 / 3.1% | 1.0 / 97.2 / 1.9% | 1.0 / 96.9 / 2.1% | 1.0 / 96.9 / 2.1% |
 | Reading, paragraph handed: correct | 22.1% | 24.8% | 24.9% | 25.9% |
 | Chat val loss | 1.6121 | 1.5807 | 1.5808 | 1.5809 |
-| Post-training GPU time | 21.4 h | 20.7 h | 21.2 h | **20.3 h** |
+| Post-training time | 21.4 h | 20.7 h | 21.2 h | **20.3 h** |
 
 - QA comes out the same at every weight: the abstention labels are learned in the first 50 steps (TriviaQA correct
   8.5% → 2.0-2.2% at every weight) and math RL doesn't move them afterwards. The weight only changes math, and at 0.2
