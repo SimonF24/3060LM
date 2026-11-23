@@ -21,6 +21,20 @@ RESULTS.md).
 1. **Risk-coverage curve for QA.** QA RL only moved the answering threshold. On rl-v2, measure whether the answer's
    log-probability, or agreement among 8 samples, separates right answers from wrong ones. If it does, abstention
    becomes a threshold set at inference with no training, and the curve replaces the single +1 / 0 / -1 score.
+2. **Target-text validation BPB.** The score is BPB on general text (FineWeb-Edu, ClimbMix) and web math pages
+   (FineMath), so data aimed at the downstream tasks shows up as a small BPB loss (mid-training: +0.007) and its gain
+   only appears after SFT. Add val sets reported beside the score (`eval_also`), not in it: GSM8K training solutions
+   (worked arithmetic in the style the model has to produce), MBPP training and validation solutions plus python-edu
+   functions with docstrings (code that does a stated task), and a chat-format set. Use training splits, never the
+   test sets we report, so choosing a recipe by these numbers doesn't fit the benchmarks. Pretraining never sees
+   any of them (SFT and RL do). The question is whether they predict GSM8K and HumanEval/MBPP after post-training
+   better than the general score does.
+3. **Data tests from the start of the warmdown (Llama 3's annealing test).** Save the checkpoint where the 40%
+   warmdown starts once, then run each candidate warmdown mix from it, at about 40% of a full run's cost. It asks
+   "is this good data to end on?" rather than "is this good data throughout", which is the right question for
+   targeted sets (math, code, chat, reading) and for the mid-training mix, and it works only with item 2's
+   target-text numbers, since general BPB counts these as a loss. One fixed checkpoint also takes seed noise out of
+   the comparison: differences come from the warmdown alone.
 
 ### Base model for the third model
 
