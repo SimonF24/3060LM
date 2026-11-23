@@ -107,6 +107,11 @@ class Config:
     eval_every_min: float = 0.0  # if > 0, also report val BPB during training
     ckpt_every_min: float = 0.0  # if > 0, save a resumable checkpoint to training_runs/<name>/latest.pt
     resume: bool = False  # continue from training_runs/<name>/latest.pt
+    # Warmdown data tests (RESEARCH.md, Measurement 3): one run trains to the start of the warmdown and saves there with
+    # stop_at=0.6 (training_runs/<name>/stop.pt, no final eval); each candidate then starts from that file with
+    # init_from and its own warmdown mix (mix_schedule from 0.6), so candidates differ only in how they end
+    stop_at: float = 0.0  # if > 0, save stop.pt and end once this fraction of the budget is used
+    init_from: str = ""  # a stop.pt to continue from: weights, optimizer state, step, tokens, time and data order
     seed: int = 1337
 
 
@@ -114,6 +119,24 @@ def process_age_s() -> float:
     """Seconds since this process started (Linux), so startup counts toward a time budget."""
     start_ticks = int(Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19])  # field 22, starttime
     return float(Path("/proc/uptime").read_text().split()[0]) - start_ticks / os.sysconf("SC_CLK_TCK")
+
+
+# Settings a run started with init_from must share with the run that saved stop.pt: the model, and everything that
+# sets the step's learning rate or the budget's length (the warmdown has to continue the same schedule)
+INIT_FROM_SAME = ["vocab_size", "model_dim", "num_layers", "num_heads", "num_kv_heads", "qk_norm", "tie_embeddings",
+                  "activation", "mlp_dim", "embed_dim", "loop_start", "loop_end", "num_loops", "value_residual",
+                  "time_budget_min", "token_budget_M", "lr", "muon_lr", "embed_lr", "head_lr", "warmup_steps",
+                  "warmdown_frac", "beta2", "weight_decay", "tokenizer", "count_startup"]
+
+
+def check_init_from(saved: dict, cfg) -> None:
+    current = asdict(cfg)
+    different = [f"{k}: {saved[k]} vs {current[k]}" for k in INIT_FROM_SAME if k in saved and k in current
+                 and saved[k] != current[k]]
+    if different:
+        raise ValueError("init_from needs the same model and schedule as the run that saved it: " + "; ".join(different))
+    if saved.get("stop_at", 0) <= 0:
+        raise ValueError("init_from expects a stop.pt saved with stop_at")
 
 
 def parse_args(cls=Config):
@@ -362,10 +385,12 @@ def main():
     step, tokens, train_time = 0, 0, 0.0
     loss_ema = None
     ckpt_path = run_dir / "latest.pt"
-    if cfg.resume:
+    if cfg.resume or cfg.init_from:  # a resumed candidate continues from its own latest.pt, not the shared stop.pt
         if cfg.untie_at > 0:
             raise ValueError("Resuming isn't supported with untie_at")
-        ckpt = torch.load(ckpt_path, map_location="cuda")
+        ckpt = torch.load(ckpt_path if cfg.resume else cfg.init_from, map_location="cuda")
+        if not cfg.resume:
+            check_init_from(ckpt.get("config", {}), cfg)
         model.load_state_dict(ckpt["model"])
         for (optimizer, _), state in zip(optimizers, ckpt["optimizers"]):
             optimizer.load_state_dict(state)
@@ -376,13 +401,23 @@ def main():
         torch.set_rng_state(ckpt["torch_rng"].cpu())
         if "cuda_rng" in ckpt:  # older checkpoints didn't save it
             torch.cuda.set_rng_state(ckpt["cuda_rng"].cpu())
-        print(f"Resumed from step {step}, {train_time / 60:.1f} min", flush=True)
+        print(f"{'Resumed' if cfg.resume else 'Started from ' + cfg.init_from + ','} at step {step}, {train_time / 60:.1f} min",
+              flush=True)
     if cfg.count_startup:  # this process's startup, also after a resume, since the restart takes that long again
         train_time += process_age_s()
     last_ckpt, last_eval = train_time, train_time
     # Touched every 30 seconds while training, so a watchdog can tell a hung run from a slow one
     heartbeat, last_beat = run_dir / "heartbeat", 0.0
     torch.cuda.synchronize()
+    def save_state(path: Path):
+        # Written to a temporary file first, so a crash mid-save can't destroy the previous checkpoint
+        torch.save({"model": model.state_dict(), "optimizers": [o.state_dict() for o, _ in optimizers],
+                    "step": step, "tokens": tokens, "train_time": train_time, "loss_ema": loss_ema, "ema": ema,
+                    "data_rng": data.rng.bit_generator.state, "torch_rng": torch.get_rng_state(),
+                    "cuda_rng": torch.cuda.get_rng_state(), "config": asdict(cfg)},
+                   path.with_suffix(".tmp"))
+        path.with_suffix(".tmp").replace(path)
+
     def budget_used() -> float:
         return tokens / (cfg.token_budget_M * 1e6) if cfg.token_budget_M > 0 else train_time / budget_s
     while budget_used() < 1:
@@ -460,13 +495,12 @@ def main():
                   f"val BPB {bpb['weighted']:.4f}", flush=True)
         if cfg.ckpt_every_min > 0 and train_time - last_ckpt >= cfg.ckpt_every_min * 60:
             last_ckpt = train_time
-            # Written to a temporary file first, so a crash mid-save can't destroy the previous checkpoint
-            torch.save({"model": model.state_dict(), "optimizers": [o.state_dict() for o, _ in optimizers],
-                        "step": step, "tokens": tokens, "train_time": train_time, "loss_ema": loss_ema, "ema": ema,
-                        "data_rng": data.rng.bit_generator.state, "torch_rng": torch.get_rng_state(),
-                        "cuda_rng": torch.cuda.get_rng_state()},
-                       ckpt_path.with_suffix(".tmp"))
-            ckpt_path.with_suffix(".tmp").replace(ckpt_path)
+            save_state(ckpt_path)
+        if cfg.stop_at > 0 and budget_used() >= cfg.stop_at:
+            save_state(run_dir / "stop.pt")
+            print(f"Stopped at {budget_used():.1%} of the budget (step {step}, {tokens / 1e6:.0f}M tokens, "
+                  f"{train_time / 60:.1f} min): {run_dir / 'stop.pt'}", flush=True)
+            return
 
     if ema is not None:
         with torch.no_grad():
