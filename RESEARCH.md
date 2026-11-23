@@ -187,7 +187,8 @@ against attention's 58k. The code (`mixer=recurrent|deltanet`, `attention_layers
    about the answer before writing each token, without thinking tokens. Recurrent-depth models (Geiping et al., 2025)
    train with a random iteration count and scale it up at test time; HRM and TRM, recursive networks of a few million
    parameters, do well on Sudoku, mazes and ARC this way, though they aren't language models. Our looped layers lost in
-   pretraining at a fixed loop count (07d, 07e), so the test is whether extra iterations at test time help math: SFT,
+   pretraining at a fixed loop count (07d, 07e), and 07d (trained at 2 passes) doesn't stretch: weighted BPB 1.380
+   at 1 pass, 1.231 at 2, 1.270 at 3, 1.349 at 4, 1.539 at 6 (`training_runs/loop_check.py`). So the test is whether extra iterations at test time help math: SFT,
    then GSM8K and SVAMP at several iteration counts, and RL, where more computation per token might pay. Works with
    either mixer.
 
