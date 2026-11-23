@@ -705,6 +705,52 @@ file-size limits and a 10 s timeout. All 664 reference solutions pass the harnes
   the time; 43 problems (11.5%) pass at least once, and those are the only groups GRPO learns from (GSM8K gives signal
   in about 60% of groups). That's too few problems for code-generation RL on MBPP alone, so code output prediction
   (generated programs, unlimited) or code SFT comes first.
+
+## Code output prediction (`sft-code-v3` → `rl-code-v3`)
+
+The task (codegen.py): a generated program of 5-12 lines (arithmetic, strings, lists, dicts, loops, conditionals) and
+"What does this Python program print? Reply with #### followed by the exact output." Reward 1 for the exact printed
+line after `####` (whitespace-insensitive), 0 otherwise or if the reply used the Python tool. 200k training programs
+and 1,000 held out. rl-abstain-v3 scores 0% (writes `####` in 0.1% of replies), so first a warm start:
+`sft-code-v3`, 537 steps from sft-v3 (lr 1e-4) on 45k demonstrations whose replies trace the program's variable changes
+in execution order (sys.settrace) and end with `#### output`, mixed with chat and TinyGSM replay. Then `rl-code-v3`:
+rl-replay02-v3's one-stage recipe (400 steps, abstention replay at weight 0.2) with a quarter of each step's 32
+problems from the code pool. Compared against rl-replay02-v3, the same without code.
+
+| | rl-abstain-v3 (current) | rl-replay02-v3 | sft-code-v3 | **rl-code-v3** |
+|---|---:|---:|---:|---:|
+| Code output (1,000 held out): correct / formatted | 0.0 / 0.1% | 0.0 / 0.0% | 16.2 / 76.6% | **25.8 / 94.2%** |
+| GSM8K | 40.4% | 39.8% | | 40.3% |
+| SVAMP | 55.1% | 55.5% | | 52.3% |
+| HumanEval / MBPP (pass@1) | 4.9 / 4.6% | 6.1 / 4.4% | | 5.5 / 4.4% |
+| Reading, paragraph handed: correct / wrong | 22.1 / 14.4% | 25.9 / 20.7% | | 25.2 / 21.0% |
+| TriviaQA: correct / wrong (score) | 7.5 / 4.9% (+0.027) | 5.9 / 3.0% (+0.029) | | 5.8 / 3.3% (+0.025) |
+| NQ: correct / wrong (score) | 1.3 / 3.1% | 1.0 / 2.1% | | 0.9 / 2.3% |
+| Chat val loss | 1.6121 | 1.5809 | 1.5748 | 1.5772 |
+| acc_norm mean | 38.5 | 37.9 | | 37.9 |
+| Post-training time (budget.py) | 21.4 h | 20.3 h | | 19.5 h |
+
+Periodic evals (first 400 of each):
+
+| Step | 0 | 50 | 100 | 150 | 200 | 250 | 300 | 350 | 400 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Code output | 16.5 | 24.0 | 25.8 | 27.3 | 28.0 | 28.8 | 26.3 | 26.8 | 26.8 |
+| SVAMP, rl-code-v3 | 52.3 | 54.3 | 51.8 | 53.3 | 54.3 | 50.8 | 51.0 | 50.3 | 48.3 |
+| SVAMP, rl-replay02-v3 | 52.5 | 55.0 | 52.5 | 54.3 | 52.3 | 51.5 | 52.0 | 51.8 | 52.5 |
+
+- The skill is learnable at this size: the traced SFT takes code output from 0% to 16%, and RL adds 10 points, nearly
+  all in the first 150 steps (28% by step 200, flat after). With more steps it isn't climbing, so the traces' mistakes
+  (loops run the wrong number of times, invented list values) aren't being fixed by outcome reward alone.
+- It doesn't transfer: HumanEval and MBPP are level with rl-replay02-v3 (6.1 vs 5.5% is one problem in 164), and
+  GSM8K, which runs Python the model writes, is unchanged. Reading code's state isn't what limits writing it here.
+- SVAMP is 3.2 points lower (2 standard errors of one model), and in the periodic evals it slides over the second
+  half (54 to 48 on the first 400) where rl-replay02-v3 stays flat. GSM8K doesn't move. Likely a small cost of
+  sharing the RL steps with code, but one run each can't separate it from noise.
+- QA, reading, chat loss and the log-probability benchmarks match rl-replay02-v3.
+- Budget: 19.5 h (0.35 h code SFT; RL 3.2 h, faster than rl-replay02-v3's 4.4 h because of less CPU contention and
+  shorter code replies). The 37 steps redone after an out-of-memory crash at step 338 (long code sequences in one
+  micro-batch; micro-batches are now capped at 4,096 padded tokens) aren't counted, about 15 minutes.
+- Not switched to the current model: it adds a narrow skill that nothing else uses and may cost SVAMP.
 ## Notes
 
 - **20a-c (data comparison):** each run is scored on the same FineWeb-Edu / FineMath val text as before, which favors
