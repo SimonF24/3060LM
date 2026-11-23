@@ -12,6 +12,7 @@ Machine-readable records behind [RESULTS.md](../RESULTS.md), one JSON object per
 | `rl.jsonl` | `rl.py` | RL run: config, final and periodic evals, training minutes |
 | `relabel.jsonl` | `qa.py --relabel` | relabelling run: source checkpoint, questions, GPU minutes |
 | `posttrain.jsonl` | `posteval.py` | chat checkpoint's full table: GSM8K, SVAMP, reading, TriviaQA, NQ, chat val loss, benchmarks |
+| `targetval.jsonl` | `targetval.py` | base checkpoint: val BPB on general sources and on target text (GSM8K and MBPP training solutions, python-edu docstring functions) |
 | `reading_order.jsonl` | the question-order test (RESULTS.md, 24) | model and question order: SQuAD reading outcomes |
 
-`budget.py` reads `sft.jsonl`, `rl.jsonl` and `relabel.jsonl` to total a checkpoint's post-training GPU time.
+`budget.py` reads `sft.jsonl`, `rl.jsonl` and `relabel.jsonl` to total a checkpoint's post-training time.

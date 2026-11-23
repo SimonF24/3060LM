@@ -751,6 +751,37 @@ Periodic evals (first 400 of each):
   shorter code replies). The 37 steps redone after an out-of-memory crash at step 338 (long code sequences in one
   micro-batch; micro-batches are now capped at 4,096 padded tokens) aren't counted, about 15 minutes.
 - Not switched to the current model: it adds a narrow skill that nothing else uses and may cost SVAMP.
+## Target-text validation BPB (`targetval.py`)
+
+BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
+checkpoints (the 22 with downstream results and both 24-hour runs), each tokenized with the model's own tokenizer:
+GSM8K's training solutions in plain text (`gsm8k-train`, 1.2M tokens), MBPP's training problems with solution and tests
+(`mbpp-train`, 63k), and functions with docstrings from python-edu's val split (`py-docstring`, 340k). None are in
+pretraining data, and none are the test sets we report.
+
+| | FineWeb-Edu | FineMath | python-edu | gsm8k-train | mbpp-train | py-docstring |
+|---|---:|---:|---:|---:|---:|---:|
+| 30b-ctx1024 (16×640, 3 h) | 1.1493 | 1.0055 | 0.8182 | 0.9913 | 0.8681 | 0.8140 |
+| 32a-midtrain (the same with mid-training) | 1.1547 | 1.0158 | 0.8291 | **0.9439** | 0.8821 | 0.8245 |
+| long-704 (second model's base, almost no code) | 1.0254 | 0.8868 | 1.2420 | 0.8829 | 1.3898 | 1.2461 |
+| long-640 (third model's base, mid-trained) | 1.0632 | 0.9062 | 0.7321 | **0.8097** | 0.7905 | 0.7362 |
+
+- **Within a data recipe the target sets repeat the nearest general set.** Across all 24 checkpoints `gsm8k-train`
+  correlates 0.97 with FineMath (and sits 0.00-0.02 below it), `mbpp-train` 0.994 and `py-docstring` 0.9997 with
+  python-edu. Over the 19 runs with a 512-context downstream SFT, each target set's correlation with GSM8K, SVAMP and
+  reading after SFT matches its general twin's to within 0.02, raw and after removing what FineWeb-Edu BPB explains.
+- **They separate where the backlog expected: mid-training.** 32a-midtrain is 0.005-0.011 worse than 30b-ctx1024 on
+  every general set but 0.047 better on `gsm8k-train`, and its downstream run agreed with the target set (GSM8K 4.6
+  vs 3.8%, reading 40.6 vs 36.6%). long-640 is 0.097 below its FineMath BPB on `gsm8k-train` where every non-mid-trained
+  model is 0.00-0.02 below. Part of this is closeness rather than skill: the mid-training mix holds TinyGSM, synthetic
+  problems in GSM8K's style, though in chat format with Python solutions rather than GSM8K's prose.
+- The code sets add nothing over python-edu BPB, since no recipe here has targeted code data.
+- After removing FineWeb-Edu BPB, the code-like sets keep a partial correlation of about -0.45 with downstream GSM8K
+  and SVAMP (lower BPB, higher score; FineMath and `gsm8k-train` about -0.3), in line with python-edu helping the
+  math tool. With 19 runs, that's at the edge of noise.
+- Use: `gsm8k-train` beside the score whenever a recipe changes the data near the end of training (mid-training,
+  warmdown mixes, Research item 3); for other changes the general per-source numbers already say the same.
+
 ## Notes
 
 - **20a-c (data comparison):** each run is scored on the same FineWeb-Edu / FineMath val text as before, which favors

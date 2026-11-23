@@ -21,14 +21,12 @@ RESULTS.md).
 1. **Risk-coverage curve for QA.** QA RL only moved the answering threshold. On rl-v2, measure whether the answer's
    log-probability, or agreement among 8 samples, separates right answers from wrong ones. If it does, abstention
    becomes a threshold set at inference with no training, and the curve replaces the single +1 / 0 / -1 score.
-2. **Target-text validation BPB.** The score is BPB on general text (FineWeb-Edu, ClimbMix) and web math pages
-   (FineMath), so data aimed at the downstream tasks shows up as a small BPB loss (mid-training: +0.007) and its gain
-   only appears after SFT. Add val sets reported beside the score (`eval_also`), not in it: GSM8K training solutions
-   (worked arithmetic in the style the model has to produce), MBPP training and validation solutions plus python-edu
-   functions with docstrings (code that does a stated task), and a chat-format set. Use training splits, never the
-   test sets we report, so choosing a recipe by these numbers doesn't fit the benchmarks. Pretraining never sees
-   any of them (SFT and RL do). The question is whether they predict GSM8K and HumanEval/MBPP after post-training
-   better than the general score does.
+2. **Target-text validation BPB.** Done (`targetval.py`, RESULTS.md): GSM8K training solutions, MBPP training
+   problems and python-edu docstring functions. Within a data recipe they repeat FineMath and python-edu BPB
+   (r 0.97-0.9997) and predict downstream no better. They differ where the data near the end of training is aimed at
+   the task: mid-training is 0.005-0.011 worse on general BPB but 0.047 better on GSM8K solutions, as downstream
+   agreed. So it's the judge for item 3. Not yet tried: a chat-format set, and code sets for a recipe with targeted
+   code data.
 3. **Data tests from the start of the warmdown (Llama 3's annealing test).** Save the checkpoint where the 40%
    warmdown starts once, then run each candidate warmdown mix from it, at about 40% of a full run's cost. It asks
    "is this good data to end on?" rather than "is this good data throughout", which is the right question for
