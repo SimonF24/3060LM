@@ -238,7 +238,8 @@ python chat.py ../training_runs/rl-abstain-v3/final.pt                        # 
 ├── codeeval.py       - HumanEval and MBPP, with the tests run in a separate limited process
 ├── codegen.py        - Generated programs for code output prediction (RL task, eval, traced SFT demonstrations)
 ├── posteval.py       - The full post-training table for a checkpoint
-└── budget.py         - Post-training time along a checkpoint's lineage
+├── budget.py         - Post-training time along a checkpoint's lineage
+└── targetval.py      - Val BPB on target text (GSM8K and MBPP solutions, docstring functions) beside the general sets
 ```
 
 `results/` holds the machine-readable record of every run (one JSONL file per kind of run, described in
