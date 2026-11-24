@@ -111,11 +111,11 @@ logging. In order:
    much easier than writing code, so a small model gets signal. It trains the skill the math tool relies on: reading
    code and tracking state. Mix it into math RL as a second task (rl.py --tasks already mixes tasks) and check that
    GSM8K doesn't drop. Keep a fixed held-out set of generated programs as its eval.
-3. **A wider math problem pool.** RL sees GSM8K's 7,473 training problems for 1.7 epochs, and its effect on SVAMP is
-   inconsistent (-1.7 points in rl-tinygsm8, +5.5 in rl-v2). Add generated problems with computed answers, TinyGSM
-   problems (answer from the executed solution) and other checkable sets. SVAMP stays held out, which rules out
-   ASDiv-A as is: SVAMP was built by varying ASDiv-A problems. Any outside set (ASDiv, MAWPS) goes through the same
-   10-gram decontamination against GSM8K test and SVAMP as TinyGSM.
+3. **A wider math problem pool.** Tried (rl-tinygsm-v3, RESULTS.md): half of each step's problems from 24k unseen
+   TinyGSM problems with 3+ steps ties rl-replay02-v3 on everything, and SVAMP slips after step 150 in both, so the
+   pool size isn't what limits RL here (the gain comes in the first 50 steps either way). `--tasks=math,tinygsm` stays
+   available. Outside sets (ASDiv, MAWPS) would need the same decontamination, and ASDiv-A is ruled out since SVAMP
+   was built from it.
 4. **Harder multi-step math.** MATH-style competition problems are probably out of reach at this size. Generated
    multi-step word problems with computed answers (more steps and quantities than GSM8K) are the realistic next level,
    and a curriculum by step count could keep the reward from going to zero.

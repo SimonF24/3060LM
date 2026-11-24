@@ -751,6 +751,40 @@ Periodic evals (first 400 of each):
   shorter code replies). The 37 steps redone after an out-of-memory crash at step 338 (long code sequences in one
   micro-batch; micro-batches are now capped at 4,096 padded tokens) aren't counted, about 15 minutes.
 - Not switched to the current model: it adds a narrow skill that nothing else uses and may cost SVAMP.
+## Wider RL problem pool (`rl-tinygsm-v3`)
+
+rl-replay02-v3's recipe (from sft-v3, 400 steps, abstention replay at weight 0.2) with half of each step's 32 math
+problems from TinyGSM shard 12, which no SFT set uses (`prepare_sft.py --rl_pool=1`): decontaminated like the SFT data,
+the answer from running the generated solution, kept if it's a positive whole number and the solution has at least 3
+arithmetic steps. 24,462 problems from 150,000 rows (16%); GSM8K's 7,473 then get 0.86 epochs instead of 1.7.
+
+| | rl-replay02-v3 | **rl-tinygsm-v3** |
+|---|---:|---:|
+| GSM8K | 39.8% | 40.0% |
+| SVAMP | 55.5% | 54.5% |
+| Reading, paragraph handed: correct / wrong | 25.9 / 20.7% | 26.4 / 20.9% |
+| TriviaQA: correct / wrong (score) | 5.9 / 3.0% (+0.029) | 6.0 / 3.4% (+0.026) |
+| HumanEval / MBPP | 6.1 / 4.4% | 5.5 / 5.4% |
+| Chat val loss | 1.5809 | 1.5810 |
+| Post-training time (budget.py) | 20.3 h | 20.3 h |
+
+Periodic evals (first 400 of each):
+
+| Step | 0 | 50 | 100 | 150 | 200 | 250 | 300 | 350 | 400 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GSM8K, rl-tinygsm-v3 | 38.3 | 43.0 | 41.3 | 40.3 | 40.3 | 42.3 | 42.0 | 43.5 | 42.8 |
+| GSM8K, rl-replay02-v3 | 38.3 | 41.8 | 40.5 | 42.5 | 43.8 | 43.8 | 41.8 | 44.0 | 43.8 |
+| SVAMP, rl-tinygsm-v3 | 52.5 | 54.0 | 53.5 | 54.8 | 54.0 | 54.3 | 51.0 | 51.8 | 51.5 |
+| SVAMP, rl-replay02-v3 | 52.5 | 55.0 | 52.5 | 54.3 | 52.3 | 51.5 | 52.0 | 51.8 | 52.5 |
+
+- A tie everywhere. The TinyGSM problems give signal (reward +0.43 at step 1 against GSM8K's +0.17, +0.54 by the
+  end), but more distinct problems don't move GSM8K or SVAMP.
+- SVAMP peaks around step 150 and slips 2-3 points in both runs, so the slip isn't from repeating GSM8K's problems.
+  More likely RL itself drifts the model away from what SVAMP rewards (SVAMP's problems are short and one- or two-step;
+  the reward here favours long multi-step ones), or it's the noise of 400 questions (standard error 2.5 points).
+- The limit on RL at this size isn't the number of problems. Each run's GSM8K gain comes in the first 50 steps
+  (38 to 41-43%) and then holds flat, whatever the pool.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
