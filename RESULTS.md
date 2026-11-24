@@ -812,6 +812,30 @@ first 150 steps of that recipe (step 1 matched exactly; sampling on the GPU isn'
 - So about 3 h of the 24 h budget goes to QA calibration that a stronger replay (more rows or weight per step) or
   the separate abstention SFT might buy for less. Freed time can go to SFT, where math gains have come from so far.
 
+## Majority vote on math (`chat.py --pass_k`)
+
+The current model (rl-abstain-v3; greedy GSM8K 40.4%, SVAMP 55.1%) sampled 16 times per problem on all of GSM8K and
+SVAMP. maj@j is the most common `####` answer among j samples, averaged over the 16/j disjoint groups; pass@j is the
+chance at least one of j samples is right (the Codex estimator).
+
+| | T | @1 | @2 | @4 | @8 | @16 |
+|---|---:|---:|---:|---:|---:|---:|
+| GSM8K maj | 0.7 | 38.0 | 37.9 | 41.4 | 43.7 | 44.5 |
+| GSM8K maj | 1.0 | 35.5 | 35.8 | 40.9 | 45.2 | **46.8** |
+| GSM8K pass | 1.0 | 35.5 | 45.1 | 53.7 | 61.6 | 69.1 |
+| SVAMP maj | 0.7 | 53.7 | 53.5 | 56.2 | 56.9 | 57.9 |
+| SVAMP maj | 1.0 | 51.0 | 51.4 | 55.7 | 58.0 | **58.7** |
+| SVAMP pass | 1.0 | 51.0 | 61.0 | 69.1 | 76.0 | 82.4 |
+
+- Voting over 16 samples at T=1.0 gives GSM8K 46.8% and SVAMP 58.7%, +6.4 and +3.6 over greedy; 8 samples get most
+  of it (45.2%, 58.0%). A single sample is worse than greedy, and T=1.0 votes better than 0.7 from 8 samples up
+  (more varied wrong answers split their votes).
+- At least one of 16 samples is right on 69% of GSM8K and 82% of SVAMP, so the model can often solve what it fails
+  greedily; RL, which samples 16 replies per problem, hasn't turned that into greedy accuracy (GSM8K rose about 2
+  points in RL). A verifier or a vote-trained policy could close more of the 22-point gap.
+- Cost at inference: 16 samples of all 1,319 GSM8K problems take about 11 minutes on the 3060. Reported as a separate
+  test-time number, not the model's score.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base

@@ -61,8 +61,9 @@ seed before it's accepted.
 
 ### Post-training
 
-1. **Majority vote on math.** Sample 8 replies, run each, and answer with the most common result. Generation is fast
-   enough now. Report it in its own column beside the greedy score.
+1. **Majority vote on math.** Done (RESULTS.md): 16 samples at T=1.0 vote GSM8K 46.8% and SVAMP 58.7% against
+   greedy 40.4% and 55.1%, and pass@16 is 69% / 82%. Follow-ups: distil the vote back into the policy (SFT on
+   majority-agreeing samples, or RL with the vote as a soft target), or a small verifier.
 2. **More reading data.** 87,599 SQuAD questions give 37-39% extraction from a handed paragraph. The MRQA collection
    (NewsQA, TriviaQA and NQ with evidence, HotpotQA, SearchQA) is several times larger, and cloze questions made from
    the 21M Wikipedia passages on disk (hide an entity, ask for it) are unlimited and need no teacher. Also score
