@@ -811,6 +811,11 @@ first 150 steps of that recipe (step 1 matched exactly; sampling on the GPU isn'
   +0.013-0.019, and 3-4 points fewer wrong reading answers. TriviaQA correct is 0.8-1.3 points lower before 400.
 - So about 3 h of the 24 h budget goes to QA calibration that a stronger replay (more rows or weight per step) or
   the separate abstention SFT might buy for less. Freed time can go to SFT, where math gains have come from so far.
+- Stronger replay doesn't buy it in 50 steps (`rl-short-r256-v3`: 256 replay rows per step instead of 64, 39 min):
+  TriviaQA +0.016 (correct 4.5%, wrong 2.9%), reading correct / wrong 26.9 / 24.5%, NQ -0.011, all level with step 50
+  of rl-short-v3 (+0.013, 27.2 / 24.7%), with GSM8K 37.7% and SVAMP 55.4% (within noise of 39.0 / 57.9). Four times the
+  supervised abstention examples per step change nothing, so the calibration the 400-step run has comes from the RL
+  steps themselves (more reward updates on math), not from how much replay it sees. 16.9 h.
 
 ## Majority vote on math (`chat.py --pass_k`)
 
