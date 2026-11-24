@@ -410,6 +410,8 @@ def pass_at_k(model, tokenizer, benchmark: str, k: int, limit: int = 0, temperat
     """
     Samples k replies per problem and reports pass@j (the chance at least one of j samples is right, with the
     unbiased estimator from the Codex paper) for j = 1, 2, 4, ... up to k. Answers are scored strictly.
+    Also maj@j, majority vote: the most common '####' answer among j samples (ties to the one seen first, replies
+    without an answer ignored), averaged over the k/j disjoint groups of j samples.
     """
     problems = BENCHMARKS[benchmark]()
     if limit:
@@ -417,15 +419,28 @@ def pass_at_k(model, tokenizer, benchmark: str, k: int, limit: int = 0, temperat
     torch.manual_seed(0)
     prompts = [prompt_ids(tokenizer, [{"role": "user", "content": q}]) for q, _ in problems for _ in range(k)]
     replies = generate(model, prompts, max_new_tokens, temperature=temperature, tokenizer=tokenizer)
-    counts = []
+    counts, all_answers = [], []
     for i, (_, gold) in enumerate(problems):
         answers = [extract_number(tokenizer.decode(r)) for r in replies[i * k:(i + 1) * k]]
-        counts.append(sum(a is not None and math.isclose(float(a), gold, abs_tol=1e-4) for a in answers))
+        answers = [float(a) if a is not None else None for a in answers]
+        all_answers.append((answers, gold))
+        counts.append(sum(a is not None and math.isclose(a, gold, abs_tol=1e-4) for a in answers))
     result = {"n": len(problems), "k": k, "temperature": temperature}
+
+    def majority_right(answers: list, gold: float) -> bool:
+        votes = {}
+        for a in answers:
+            if a is not None:
+                votes[a] = votes.get(a, 0) + 1
+        return bool(votes) and math.isclose(max(votes, key=votes.get), gold, abs_tol=1e-4)  # max keeps the first of a tie
+
     j = 1
     while j <= k:
         estimates = [1 - math.comb(k - c, j) / math.comb(k, j) for c in counts]
         result[f"pass@{j}"] = round(sum(estimates) / len(estimates), 4)
+        groups = k // j
+        result[f"maj@{j}"] = round(sum(majority_right(answers[g * j:(g + 1) * j], gold) for answers, gold in all_answers
+                                       for g in range(groups)) / (groups * len(all_answers)), 4)
         j *= 2
     result["solved_counts"] = {c: counts.count(c) for c in sorted(set(counts))}  # problems by number of correct samples
     return result
