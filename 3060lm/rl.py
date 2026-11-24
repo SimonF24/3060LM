@@ -77,6 +77,9 @@ class RLConfig:
     eval_limit: int = 400  # problems per benchmark in the periodic evals
     final_eval_limit: int = 0  # problems per benchmark in the final eval; 0 scores them all
     resume: bool = False  # continue from training_runs/<name>/latest.pt
+    # Steps at which to also save the model as step<N>.pt (final.pt's format, so posteval.py can score it), with the
+    # training minutes so far: a shorter run's result without running it again, since the LR is constant after warmup
+    save_steps: list = field(default_factory=list)
     seed: int = 1337
     # Supervised replay: each step also trains on replay_rows random rows of a prepare_sft.py set (its train split,
     # loss on assistant tokens), such as the abstention labels with chat and TinyGSM, so RL can't erode what that set
@@ -357,6 +360,10 @@ def main():
                      "train_s": time.perf_counter() - t_start, "history": history}
             torch.save(state, ckpt_path.with_suffix(".tmp"))
             ckpt_path.with_suffix(".tmp").replace(ckpt_path)
+        if step + 1 in cfg.save_steps:
+            torch.save({"model": model.state_dict(), "model_config": asdict(model_cfg), "config": asdict(cfg),
+                        "step": step + 1, "train_min": round((time.perf_counter() - t_start) / 60, 1)},
+                       run_dir / f"step{step + 1}.pt")
     train_min = (time.perf_counter() - t_start) / 60
 
     torch.save({"model": model.state_dict(), "model_config": asdict(model_cfg), "config": asdict(cfg)},
