@@ -55,6 +55,8 @@ TINYGSM_GROUPS = int(ARGS.get("tinygsm_groups", -1))  # 1,000-problem row groups
 # The first TinyGSM row group and smol-smoltalk group to use, so a second data set can avoid the problems and
 # conversations of an earlier one (the mid-training data avoids the downstream check's)
 TINYGSM_START = int(ARGS.get("tinygsm_start", 0))
+# data/raw/<tinygsm_dir>/data: "tinygsm" holds shards 0-11 (the SFT sets so far), "tinygsm-more" shards 13-14
+TINYGSM_DIR = RAW / ARGS.get("tinygsm_dir", "tinygsm") / "data"
 SMOLTALK_START = int(ARGS.get("smoltalk_start", 0))
 VAL_CONVERSATIONS = 2_000
 NGRAM = 10  # a training problem sharing this many consecutive words with a benchmark problem is dropped
@@ -116,7 +118,7 @@ def load_conversations(source: str, part: int) -> list[list[dict]]:
         return [[{"role": "user", "content": d["question"]}, {"role": "assistant", "content": d["reply"]}]
                 for d in map(json.loads, lines)]
     if source.startswith("tinygsm/"):
-        rows = pq.ParquetFile(RAW / "tinygsm/data" / source.removeprefix("tinygsm/")).read_row_group(part).to_pylist()
+        rows = pq.ParquetFile(TINYGSM_DIR / source.removeprefix("tinygsm/")).read_row_group(part).to_pylist()
         conversations = []
         for r in rows:
             if contaminated(r["question"]):
@@ -225,7 +227,7 @@ def main():
             n = sum(1 for _ in open(DEMOS / f"{QA_DEMOS}_{name}.jsonl"))
             parts = range(-(-n // QA_CHUNK))
             train_jobs += [(f"qa/{name}", part) for part in (parts[:QA_CHUNKS] if QA_CHUNKS >= 0 else parts)]
-    for f in sorted((RAW / "tinygsm/data").glob("train-*.parquet"))[:TINYGSM_SHARDS]:
+    for f in sorted(TINYGSM_DIR.glob("train-*.parquet"))[:TINYGSM_SHARDS]:
         groups = range(TINYGSM_START, pq.ParquetFile(f).num_row_groups)
         train_jobs += [(f"tinygsm/{f.name}", g) for g in (groups[:TINYGSM_GROUPS] if TINYGSM_GROUPS >= 0 else groups)]
     val_jobs = [("test-00000-of-00001.parquet", g) for g in range(VAL_CONVERSATIONS // 1000)]
@@ -233,7 +235,7 @@ def main():
 
     meta = {"seq_len": SEQ_LEN, "gsm8k_repeats": GSM8K_REPEATS, "calculator": CALCULATOR,
             "smoltalk_groups": SMOLTALK_GROUPS, "tinygsm_shards": TINYGSM_SHARDS, "tinygsm_groups": TINYGSM_GROUPS,
-            "tinygsm_start": TINYGSM_START, "smoltalk_start": SMOLTALK_START,
+            "tinygsm_start": TINYGSM_START, "tinygsm_dir": TINYGSM_DIR.parent.name, "smoltalk_start": SMOLTALK_START,
             "qa": QA, "qa_demos": QA_DEMOS, "qa_chunks": QA_CHUNKS, "reading": READING, "reading_order": READING_ORDER, "messages": MESSAGES,
             "tokenizer": str(TOKENIZER.relative_to(ROOT))}
     for split, jobs in [("train", train_jobs), ("val", val_jobs)]:
