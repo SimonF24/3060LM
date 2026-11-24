@@ -895,6 +895,35 @@ TriviaQA and 3.8% of NQ right, against rl-v3's 13.2% and 5.0%), the abstention d
 - Reading's wrong rate (24-25% against rl-abstain-v3's 14.4%) is the clearest cost of dropping the stage: the
   abstention SFT made the model abstain on reading questions it gets wrong far more than replay does.
 
+## Abstention SFT stage in the short recipe (`sft-abstain-self-v3` → `rl-abstain-self-v3`)
+
+The test of the remaining explanation for rl-abstain-v3's QA lead: the separate abstention SFT moves the model much
+further along the labels (lr 1e-4, a full epoch) than replay inside RL can at RL's lr of 2e-5. The current pipeline's
+last two stages, started from sft-v3 instead of rl-v3: abstention SFT on sft-v3's own labels (sft-abstain-v3's
+settings: lr 1e-4, 30 warmup steps, one epoch, 798 steps, 47 min) then 150 steps of math RL without replay
+(rl-abstain-v3's settings), saved at 50 and 100. It drops rl-v3's 400 RL steps and the relabelling of rl-v3.
+
+| | rl-abstain-v3 (current) | rl-short-v3 @50 | sft-abstain-self-v3 | **rl-abstain-self-v3 @50 / 100 / 150** |
+|---|---:|---:|---:|---:|
+| TriviaQA correct / abstain / wrong | 7.5 / 87.6 / 4.9 | 4.8 / 91.8 / 3.5 | 6.6 / 90.3 / 3.1 | 7.5 / 88.3 / 4.2 · 7.8 / 88.0 / 4.1 · 7.5 / 88.5 / 4.0 |
+| TriviaQA score | +0.026 | +0.013 | +0.035 | **+0.034 / +0.037 / +0.036** |
+| NQ correct / wrong (score) | 1.3 / 3.1 (-0.018) | 0.7 / 2.0 (-0.013) | 0.8 / 1.7 (-0.009) | 1.2 / 1.8 (-0.006) · 1.2 / 1.9 · 1.1 / 1.9 (-0.008) |
+| Reading, paragraph handed: correct / wrong | 22.1 / 14.4 | 27.2 / 24.7 | 20.1 / 10.9 | 22.3 / 14.4 · 23.2 / 15.9 · 23.8 / 15.3 |
+| Reading, retrieved: correct / wrong | 7.7 / 2.2 | 4.8 / 1.1 | 6.3 / 1.4 | 7.3 / 1.7 · 7.8 / 1.4 · 7.3 / 1.3 |
+| GSM8K | 40.4% | 39.0% | 34.3% | 37.4 / 38.4 / 38.9% |
+| SVAMP | 55.1% | 57.9% | 54.8% | 56.3 / 55.9 / 54.3% |
+| HumanEval / MBPP | 4.9 / 4.6% | 6.1 / 5.0% | 6.1 / 5.2% | 5.5 / 4.6 · 4.3 / 4.2 · 4.9 / 4.4% |
+| Chat val loss | 1.6121 | 1.5824 | 1.5731 | 1.5973 / 1.6025 / 1.6061 |
+| Post-training time (budget.py) | 21.4 h | 16.5 h | 16.6 h | 16.9 / 17.2 / 17.5 h |
+
+- Confirmed: the separate stage is what gives the QA. From sft-v3 with sft-v3's own labels it matches rl-abstain-v3
+  on TriviaQA correct (7.5-7.8%) with fewer wrong (4.0-4.2 vs 4.9), so a better score (+0.036 vs +0.026), and matches
+  its reading (14-16% wrong against 24-25% for replay). rl-v3's 400 RL steps before the stage aren't needed for it.
+- Math is 1.5-3 points lower on GSM8K (38.9% at 150 steps against 40.4%, standard error 1.35); SVAMP is level. The
+  stage costs math at first (sft-abstain-self-v3: GSM8K 34.3%), and RL wins it back over 150 steps: 37.4, 38.4, 38.9.
+- So the full four-stage pipeline's extra 4 h buys about 1.5 GSM8K points; QA, reading and SVAMP are as good or
+  better in 17.5 h. It's the best QA of any model so far.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
