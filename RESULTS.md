@@ -785,6 +785,33 @@ Periodic evals (first 400 of each):
 - The limit on RL at this size isn't the number of problems. Each run's GSM8K gain comes in the first 50 steps
   (38 to 41-43%) and then holds flat, whatever the pool.
 
+## Shorter RL (`rl-short-v3`)
+
+rl-replay02-v3's recipe stopped at 150 steps, with the model also saved at 50 and 100 (`rl.py --save_steps`). The
+learning rate is constant after a 10-step warmup and the problem order comes from the same seed, so these are the
+first 150 steps of that recipe (step 1 matched exactly; sampling on the GPU isn't bit-identical after that).
+
+| | step 50 | step 100 | step 150 | rl-replay02-v3 (400) |
+|---|---:|---:|---:|---:|
+| GSM8K | 39.0% | 39.7% | 39.3% | 39.8% |
+| SVAMP | **57.9%** | 56.7% | 54.9% | 55.5% |
+| Reading, paragraph handed: correct / wrong | 27.2 / 24.7% | 26.0 / 24.0% | 27.1 / 23.9% | 25.9 / 20.7% |
+| TriviaQA: correct / wrong (score) | 4.8 / 3.5% (+0.013) | 4.6 / 3.0% (+0.017) | 5.1 / 3.3% (+0.019) | 5.9 / 3.0% (+0.029) |
+| NQ score | -0.013 | -0.008 | -0.011 | -0.012 |
+| HumanEval / MBPP | 6.1 / 5.0% | 6.7 / 5.6% | 5.5 / 5.4% | 6.1 / 4.4% |
+| Chat val loss | 1.5824 | 1.5822 | 1.5828 | 1.5809 |
+| RL minutes (with periodic evals) | 33 | 65 | 93 | 261 |
+| Post-training time (budget.py) | 16.5 h | 17.1 h | 17.9 h | 20.3 h |
+
+- Math is done by step 50: GSM8K is level with 400 steps at every checkpoint (standard error 1.35), and SVAMP is
+  highest at step 50 and falls with more steps (57.9, 56.7, 54.9, then 55.5 at 400; standard error 1.6). The SVAMP
+  slide seen in the periodic evals of every run is the same effect on the full set: RL past ~50 steps trades SVAMP
+  for nothing on GSM8K.
+- What the extra 250 steps buy is QA calibration from the abstention replay: TriviaQA score +0.029 at 400 against
+  +0.013-0.019, and 3-4 points fewer wrong reading answers. TriviaQA correct is 0.8-1.3 points lower before 400.
+- So about 3 h of the 24 h budget goes to QA calibration that a stronger replay (more rows or weight per step) or
+  the separate abstention SFT might buy for less. Freed time can go to SFT, where math gains have come from so far.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
