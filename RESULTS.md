@@ -868,6 +868,33 @@ sft-v3's 8.4M.
 - So the freed time isn't worth spending on more of the same math data. The best use found so far is just ending
   earlier: rl-short-v3 at step 50 (16.5 h) matches the current recipe at 20.3 h on math.
 
+## Self-labelled abstention (`relabel-sftv3` → `rl-self-v3`)
+
+Why does rl-abstain-v3 answer more TriviaQA correctly (7.5%) than any one-stage run (4.5-5.9%)? The guess: the replay
+labels come from rl-v3's answers, but the replay runs train sft-v3, whose knowledge differs, so labels say "answer"
+on questions it doesn't know and "abstain" on some it does, and it learns to abstain more. The test: sft-v3 labels
+the same 50k TriviaQA/NQ training questions with its own greedy answers (`qa.py --relabel`, 1.8 h; it answers 12.2% of
+TriviaQA and 3.8% of NQ right, against rl-v3's 13.2% and 5.0%), the abstention data is rebuilt with those labels
+(otherwise the same mix), and the short RL replays it (100 steps, saved at 50).
+
+| | rl-abstain-v3 | rl-replay02-v3 | rl-short-v3 @50 / 100 (rl-v3's labels) | **rl-self-v3 @50 / 100 (own labels)** |
+|---|---:|---:|---:|---:|
+| TriviaQA correct / abstain / wrong | 7.5 / 87.6 / 4.9 | 5.9 / 91.2 / 2.9 | 4.8 / 91.8 / 3.5 → 4.6 / 92.5 / 2.9 | 3.8 / 93.2 / 2.9 → 4.8 / 92.2 / 3.1 |
+| TriviaQA score | +0.026 | +0.029 | +0.013 → +0.017 | +0.009 → +0.017 |
+| NQ correct / wrong | 1.3 / 3.1 | 1.0 / 2.1 | 0.7 / 2.0 → 0.7 / 1.5 | 0.5 / 1.4 → 0.6 / 1.6 |
+| Reading, paragraph handed: correct / wrong | 22.1 / 14.4 | 25.9 / 20.6 | 27.2 / 24.7 → 26.0 / 23.9 | 26.6 / 24.1 → 27.2 / 24.9 |
+| GSM8K / SVAMP | 40.4 / 55.1 | 39.8 / 55.5 | 39.0 / 57.9 → 39.7 / 56.7 | 38.4 / 58.2 → 38.9 / 55.9 |
+| Post-training time | 21.4 h | 20.3 h | 16.5 → 17.1 h | 16.2 → 16.8 h |
+
+- The guess is wrong: the model's own labels give the same QA as rl-v3's (TriviaQA 4.8% correct at 100 steps either
+  way, score +0.017 either way). Label fit isn't what holds the one-stage runs back.
+- What's left is the separate abstention SFT. It trains on the labels for a full epoch at lr 1e-4; replay trains at
+  RL's lr of 2e-5, a fifth of that, and with Adam the replay's weight and row count don't change the step size, which
+  is why weight 1, 0.5 and 0.2 and 4x the rows all gave the same QA. Abstaining is learned quickly at the small lr;
+  telling which questions to answer apparently needs the larger one. Untested.
+- Reading's wrong rate (24-25% against rl-abstain-v3's 14.4%) is the clearest cost of dropping the stage: the
+  abstention SFT made the model abstain on reading questions it gets wrong far more than replay does.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base

@@ -1,1 +1,2 @@
 {"out": "relabel-v3", "checkpoint": "../training_runs/rl-v3/final.pt", "per_dataset": 25000, "samples": 0, "minutes": 118.4}
+{"out": "relabel-sftv3", "checkpoint": "../training_runs/sft-v3/final.pt", "per_dataset": 25000, "samples": 0, "minutes": 108.6}
