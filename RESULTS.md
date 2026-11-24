@@ -836,6 +836,33 @@ chance at least one of j samples is right (the Codex estimator).
 - Cost at inference: 16 samples of all 1,319 GSM8K problems take about 11 minutes on the 3060. Reported as a separate
   test-time number, not the model's score.
 
+## More SFT in the freed time (`sft-more-v3` → `rl-more-v3`)
+
+Shorter RL frees about 3 h, so this spends 2.5 h of it on more SFT: from sft-v3, one epoch of TinyGSM shards 13-14
+(1.34M problems no stage has seen, decontaminated) plus 100k smol-smoltalk conversations sft-v3 didn't use (groups
+230-329), 239M tokens, 3,691 steps, lr 1e-4 with 100 warmup steps and linear decay. Then rl-short-v3's 150-step RL,
+saved at 50 and 100. Against rl-short-v3 (the same RL from sft-v3). The extra problems are 16% more TinyGSM on top of
+sft-v3's 8.4M.
+
+| | sft-v3 | sft-more-v3 | rl-short-v3 @50 / 100 / 150 | rl-more-v3 @50 / 100 / 150 |
+|---|---:|---:|---:|---:|
+| GSM8K | 34.7% | 35.0% | 39.0 / 39.7 / 39.3 | 37.2 / 37.8 / 39.0 |
+| SVAMP | 54.0% | 54.9% | 57.9 / 56.7 / 54.9 | 58.7 / 55.6 / 57.3 |
+| Reading, paragraph handed: correct / wrong | | | 27.2 / 24.7 → 27.1 / 23.9 | 26.2 / 23.3 → 26.4 / 22.0 |
+| TriviaQA score | | | +0.013 / +0.017 / +0.019 | +0.013 / +0.017 / +0.013 |
+| HumanEval / MBPP | | | 6.1 / 5.0 → 5.5 / 5.4 | 6.1 / 5.4 → 7.9 / 4.8 |
+| Chat val loss | 1.5796 | 1.5430 | 1.582 | 1.546 |
+| Post-training time (budget.py) | 16.0 h | 18.5 h | 16.5 / 17.1 / 17.9 h | 18.9 / 19.4 / 20.0 h |
+
+- No math gain: the extra SFT moves GSM8K 0.3 points before RL and none after (37.2-39.0% against 39.0-39.7%, standard
+  error 1.35). The earlier scaling (1 to 8 shards: 10.5% to 30.6%) would predict about +1.5 points for 16% more
+  problems, which this test can't resolve. A continued SFT at a fifth of sft-v3's peak learning rate may also use new
+  problems less well than the same problems inside the original run.
+- Chat val loss improves by 0.036 (1.5796 to 1.5430), from the new smol-smoltalk conversations (the val set is
+  smol-smoltalk's test split), and holds through RL. Nothing else changes beyond noise.
+- So the freed time isn't worth spending on more of the same math data. The best use found so far is just ending
+  earlier: rl-short-v3 at step 50 (16.5 h) matches the current recipe at 20.3 h on math.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
