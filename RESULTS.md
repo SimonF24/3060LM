@@ -852,7 +852,7 @@ sft-v3's 8.4M.
 | TriviaQA score | | | +0.013 / +0.017 / +0.019 | +0.013 / +0.017 / +0.013 |
 | HumanEval / MBPP | | | 6.1 / 5.0 → 5.5 / 5.4 | 6.1 / 5.4 → 7.9 / 4.8 |
 | Chat val loss | 1.5796 | 1.5430 | 1.582 | 1.546 |
-| Post-training time (budget.py) | 16.0 h | 18.5 h | 16.5 / 17.1 / 17.9 h | 18.9 / 19.4 / 20.0 h |
+| Post-training time (budget.py) | 14.0 h | 16.5 h | 16.5 / 17.1 / 17.9 h | 18.9 / 19.4 / 20.0 h |
 
 - No math gain: the extra SFT moves GSM8K 0.3 points before RL and none after (37.2-39.0% against 39.0-39.7%, standard
   error 1.35). The earlier scaling (1 to 8 shards: 10.5% to 30.6%) would predict about +1.5 points for 16% more
