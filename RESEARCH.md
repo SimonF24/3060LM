@@ -64,6 +64,8 @@ seed before it's accepted.
 1. **Majority vote on math.** Done (RESULTS.md): 16 samples at T=1.0 vote GSM8K 46.8% and SVAMP 58.7% against
    greedy 40.4% and 55.1%, and pass@16 is 69% / 82%. Follow-ups: distil the vote back into the policy (SFT on
    majority-agreeing samples, or RL with the vote as a soft target), or a small verifier.
+   SFT on majority-agreeing samples tried (sft-vote50-v3, RESULTS.md): GSM8K -2.5 at either threshold, so not as a
+   final SFT; untried: the vote SFT followed by 50 RL steps, and RL with agreement with the majority as the reward.
 2. **More reading data.** 87,599 SQuAD questions give 37-39% extraction from a handed paragraph. The MRQA collection
    (NewsQA, TriviaQA and NQ with evidence, HotpotQA, SearchQA) is several times larger, and cloze questions made from
    the 21M Wikipedia passages on disk (hide an entity, ask for it) are unlimited and need no teacher. Also score

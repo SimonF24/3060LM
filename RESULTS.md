@@ -924,6 +924,45 @@ settings: lr 1e-4, 30 warmup steps, one epoch, 798 steps, 47 min) then 150 steps
 - So the full four-stage pipeline's extra 4 h buys about 1.5 GSM8K points; QA, reading and SVAMP are as good or
   better in 17.5 h. It's the best QA of any model so far.
 
+## Majority-vote distillation (`selfvote.py` → `sft-vote50-v3`, `sft-vote625-v3`)
+
+Majority vote over 16 samples lifts GSM8K by about 6 points, and some sample is right on 69% of problems, so the model
+can often produce answers it doesn't give greedily. The attempt to make greedy decoding answer like the vote: the
+current model (rl-abstain-self-v3) samples 8 replies at T=1.0 to 16,000 training questions (all of GSM8K's training
+split and 8,527 from the TinyGSM RL pool), and where the most common answer holds at least half the replies, one reply
+that reaches it becomes an SFT target. No gold answers are used to choose; they only measure the labels (48 min).
+
+| Majority share | GSM8K train: kept / majority right | TinyGSM pool: kept / majority right |
+|---|---:|---:|
+| all questions | 7,473 / 50% | 8,527 / 57% |
+| ≥ 4 of 8 | 4,363 / 74% | 5,864 / 75% |
+| ≥ 5 of 8 | 3,445 / 82% | 4,950 / 81% |
+| ≥ 6 of 8 | 2,728 / 88% | 4,150 / 86% |
+| 8 of 8 | 1,222 / 96% | 2,281 / 93% |
+
+Two SFTs from rl-abstain-self-v3 (lr 5e-5, 10 warmup steps, one epoch, about 130 steps, 7 min), each on the kept
+replies at one threshold plus 8k relabelled QA examples (relabel-sftv3) and 5k smol-smoltalk conversations as replay:
+
+| | rl-abstain-self-v3 | sft-vote50-v3 (≥ 4 of 8, 10,227) | sft-vote625-v3 (≥ 5 of 8, 8,395) |
+|---|---:|---:|---:|
+| GSM8K | **38.9%** | 36.4% | 36.3% |
+| SVAMP | 54.3% | **57.0%** | 54.9% |
+| Replies calling the Python tool (GSM8K) | 100% | 97% | 97% |
+| TriviaQA correct / wrong (score) | 7.5 / 4.0% (+0.036) | 8.2 / 3.8% (+0.043) | 8.2 / 3.9% (+0.043) |
+| Reading, paragraph handed: correct / wrong | 23.8 / 15.3% | 22.1 / 13.5% | 21.8 / 13.4% |
+| HumanEval / MBPP | 4.9 / 4.4% | 4.9 / 4.2% | 4.9 / 3.8% |
+| Chat val loss | 1.6061 | 1.5769 | 1.5768 |
+| Post-training time (budget.py) | 17.5 h | 18.4 h | 18.4 h |
+
+- It doesn't work as SFT: GSM8K falls 2.5 points (about 2 standard errors) at either threshold, and 3% of GSM8K replies
+  now skip the Python tool. SVAMP rises 2.7 points at the looser threshold only, within noise of no change. Cleaner
+  labels (82% vs 74% right) made no difference.
+- The pattern matches the abstention SFT's: SFT on top of an RL-trained model costs math (sft-abstain-self-v3 fell to
+  34.3% before its RL). Replies sampled at T=1.0 also carry more slips than greedy ones, even when the answer is right.
+- QA improves slightly (TriviaQA +0.043, the best so far) and chat val loss falls 0.03, from the QA and chat replay.
+- Not adopted. Next would be RL on the vote instead of SFT (reward for agreeing with the majority on questions without
+  gold answers), or the vote SFT followed by the 50 RL steps that restored math after the abstention SFT.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
