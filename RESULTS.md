@@ -960,8 +960,29 @@ replies at one threshold plus 8k relabelled QA examples (relabel-sftv3) and 5k s
 - The pattern matches the abstention SFT's: SFT on top of an RL-trained model costs math (sft-abstain-self-v3 fell to
   34.3% before its RL). Replies sampled at T=1.0 also carry more slips than greedy ones, even when the answer is right.
 - QA improves slightly (TriviaQA +0.043, the best so far) and chat val loss falls 0.03, from the QA and chat replay.
-- Not adopted. Next would be RL on the vote instead of SFT (reward for agreeing with the majority on questions without
-  gold answers), or the vote SFT followed by the 50 RL steps that restored math after the abstention SFT.
+- Not adopted as a final stage. Next would be RL on the vote instead of SFT (reward for agreeing with the majority on
+  questions without gold answers), or the vote SFT followed by the RL steps that restored math after the abstention SFT.
+
+Vote SFT then RL (`rl-vote50-v3`): 100 steps of math RL from sft-vote50-v3 at rl-abstain-self-v3's settings, saved at
+50 (13.5 and about 27 min):
+
+| | rl-abstain-self-v3 (150 RL steps) | sft-vote50-v3 | rl-vote50-v3 @50 | rl-vote50-v3 @100 |
+|---|---:|---:|---:|---:|
+| GSM8K | 38.9% | 36.4% | 39.4% | **40.7%** |
+| SVAMP | 54.3% | **57.0%** | 55.1% | 53.6% |
+| TriviaQA correct / wrong (score) | 7.5 / 4.0% (+0.036) | 8.2 / 3.8% (+0.043) | 7.1 / 3.5% (+0.035) | 6.7 / 3.2% (+0.035) |
+| NQ correct / wrong | 1.1 / 1.9% | 0.9 / 3.0% | 0.8 / 1.2% | 0.7 / 1.2% |
+| Reading, paragraph handed: correct / wrong | 23.8 / 15.3% | 22.1 / 13.5% | 20.5 / 11.8% | 19.9 / 10.9% |
+| Chat val loss | 1.6061 | 1.5769 | 1.5877 | 1.5923 |
+| Post-training time (budget.py) | 17.5 h | 18.4 h | 18.6 h | 18.9 h |
+
+- RL wins back the vote SFT's GSM8K loss and goes past it: 40.7% after 100 steps, 1.8 points over the current model
+  (1.3 standard errors), the best greedy GSM8K of the short recipe and level with the four-stage rl-abstain-v3 (40.4%).
+  SVAMP's gain from the vote SFT doesn't survive (53.6%, within noise of 54.3%).
+- It isn't step-matched: this lineage has 250 RL steps against the current model's 150. Earlier RL plateaued after
+  50 steps (rl-abstain-self-v3 itself: 37.4, 38.4, 38.9 at 50, 100, 150), so the extra steps alone likely don't give
+  1.8 points, but the control (rl-abstain-self-v3 plus 100 more RL steps) hasn't been run.
+- QA keeps its score with fewer answers either way (TriviaQA 6.7% correct, 3.2% wrong), and reading answers less too.
 
 ## Target-text validation BPB (`targetval.py`)
 
