@@ -984,6 +984,25 @@ Vote SFT then RL (`rl-vote50-v3`): 100 steps of math RL from sft-vote50-v3 at rl
   1.8 points, but the control (rl-abstain-self-v3 plus 100 more RL steps) hasn't been run.
 - QA keeps its score with fewer answers either way (TriviaQA 6.7% correct, 3.2% wrong), and reading answers less too.
 
+The step-matched control (`rl-more100-v3`): 100 more RL steps from rl-abstain-self-v3 without the vote SFT, so both
+lineages have 250 RL steps (run under heavy CPU contention, load 13 on 12 cores, which slows it but not its scores):
+
+| | rl-abstain-self-v3 | control @50 | control @100 | rl-vote50-v3 @50 | rl-vote50-v3 @100 |
+|---|---:|---:|---:|---:|---:|
+| GSM8K | 38.9% | 38.7% | 39.0% | 39.4% | **40.7%** |
+| SVAMP | 54.3% | 56.2% | 50.4% | 55.1% | 53.6% |
+| TriviaQA correct / wrong (score) | 7.5 / 4.0% (+0.036) | 7.6 / 4.4% (+0.033) | 7.2 / 4.0% (+0.032) | 7.1 / 3.5% (+0.035) | 6.7 / 3.2% (+0.035) |
+| Reading, paragraph handed: correct / wrong | 23.8 / 15.3% | 23.6 / 17.4% | 22.8 / 16.4% | 20.5 / 11.8% | 19.9 / 10.9% |
+| Chat val loss | 1.6061 | 1.6162 | 1.6256 | 1.5877 | 1.5923 |
+| Post-training time (budget.py) | 17.5 h | 17.9 h | 18.2 h | 18.6 h | 18.9 h |
+
+- More RL alone does nothing for GSM8K (39.0% after 100 more steps) and keeps eroding SVAMP (50.4%, the lowest of the
+  short-recipe runs) and chat loss. With the vote SFT first, the same 100 steps reach 40.7% on GSM8K, 53.6% on SVAMP
+  and a lower chat loss: +1.7 and +3.2 points over the control on the same questions.
+- So the vote data helps once RL follows it: about 1.7 GSM8K points (a little over one standard error of either
+  score, so suggestive rather than settled), and it slows the SVAMP slide that extra RL causes.
+- The cost is about 1.4 h of budget (sampling 0.8 h, SFT 0.1 h, RL 0.45 h) for a lineage at 18.9 h.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
