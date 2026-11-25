@@ -6,8 +6,8 @@ time while a training process runs, so a step slowed by other work on the machin
 post-training budget covers every stage after the pretrained checkpoint (SFT, RL, and the generation used to build
 training labels), including each process's startup and the evaluations built into those runs, but not an evaluation
 before the first training step, separate evaluation afterwards, idle time between stages, or steps lost to a crash
-after the last checkpoint. Runs before November 23, 2026 (including the current model's) started the clock at the
-first training step, leaving out startup: a minute or two per stage. Pretraining counts startup with
+after the last checkpoint. Runs before November 23, 2026 (including sft-v3, the current model's first stage) started
+the clock at the first training step, leaving out startup: a minute or two per stage. Pretraining counts startup with
 `--count_startup=true`, off by default so speedruns stay comparable with earlier ones.
 Inspiration includes <a href="https://github.com/karpathy/nanochat/tree/master">nanochat</a>,
 <a href="https://github.com/KellerJordan/modded-nanogpt">the NanoGPT speedrun</a>, and
@@ -24,35 +24,38 @@ change against it. Every run, including the ones that didn't help, is in [RESULT
 
 ## Results
 
-**The current model is rl-abstain-v3**, an 84M-parameter model: GSM8K 40.4% and SVAMP 55.1% (held out, never trained
-on), solving problems by writing Python that the tool runs. On TriviaQA it searches Wikipedia and answers 7.5%
-correctly, 4.9% wrongly, and says "I don't know" to the rest, so it's right 60% of the time when it answers.
+**The current model is rl-abstain-self-v3**, an 84M-parameter model: GSM8K 38.9% and SVAMP 54.3% (held out, never
+trained on), solving problems by writing Python that the tool runs. On TriviaQA it searches Wikipedia and answers 7.5%
+correctly, 4.0% wrongly, and says "I don't know" to the rest, so it's right 65% of the time when it answers. With a
+majority vote over 16 samples, the previous model reaches 46.8% on GSM8K (reported separately: it's test-time compute).
 
-| | Model 1 (rl-curriculum) | Model 2 (rl-abstain) | Model 3 (rl-abstain-v3) |
-|---|---:|---:|---:|
-| Parameters, pretraining tokens | 101M, 2.15B | 101M, 2.15B | 84M, 2.94B |
-| GSM8K (test, with the Python tool) | 33.6% | 40.8% | 40.4% |
-| SVAMP (all 1,000, never trained on) | 51.6% | 55.8% | 55.1% |
-| TriviaQA with search: correct / wrong | 0.0 / 0.8% | 7.5 / 7.8% | 7.5 / **4.9%** |
-| Precision when answering TriviaQA | | 49% | **60%** |
-| HumanEval / MBPP (pass@1) | | 0.6 / 2.0% | **4.9 / 4.6%** |
-| Post-training time | 21.0 h | 24.0 h | **21.4 h** |
+| | Model 1 (rl-curriculum) | Model 2 (rl-abstain) | Model 3 (rl-abstain-v3) | Model 3, short recipe (rl-abstain-self-v3) |
+|---|---:|---:|---:|---:|
+| Parameters, pretraining tokens | 101M, 2.15B | 101M, 2.15B | 84M, 2.94B | 84M, 2.94B |
+| GSM8K (test, with the Python tool) | 33.6% | **40.8%** | 40.4% | 38.9% |
+| SVAMP (all 1,000, never trained on) | 51.6% | **55.8%** | 55.1% | 54.3% |
+| TriviaQA with search: correct / wrong | 0.0 / 0.8% | 7.5 / 7.8% | 7.5 / 4.9% | 7.5 / **4.0%** |
+| Precision when answering TriviaQA | | 49% | 60% | **65%** |
+| HumanEval / MBPP (pass@1) | | 0.6 / 2.0% | 4.9 / 4.6% | 4.9 / 4.4% |
+| Post-training time | 21.0 h | 24.0 h | 21.4 h | **17.5 h** |
+
+The short recipe drops the third model's first math RL and relabels with the SFT model instead: the same factual QA
+and reading with fewer wrong answers, GSM8K within noise (1.5 points, about one standard error), and 3.9 h less.
 
 The math relies on TinyGSM, 12M grade-school problems with Python solutions written by GPT-3.5, used for SFT after
 10-gram decontamination against GSM8K test and SVAMP. That borrowed data is the biggest single source of the math
 score (GSM8K 1.8% with GSM8K's own solutions and a calculator, 10.9% after TinyGSM SFT, 41% after more TinyGSM and RL).
 
-Training time in the current model (`python budget.py rl-abstain-v3`):
+Training time in the current model (`python budget.py rl-abstain-self-v3`):
 
 | Stage | Run | Time |
 |---|---|---:|
 | Pretraining: 16×640, retrained tokenizer, web/ClimbMix/FineMath/Python mix, task-like data in the last 20% | long-640 | 24.0 h of 24 h |
 | Combined SFT (chat, TinyGSM 12 of 17 shards, SQuAD reading, search demonstrations) | sft-v3 | 14.0 h |
-| Math RL (GRPO-style, includes periodic evals) | rl-v3 | 4.1 h |
-| Labelling 50k TriviaQA/NQ questions with rl-v3's own answers | | 2.0 h |
-| Abstention SFT on those labels, with chat and TinyGSM replay | sft-abstain-v3 | 0.7 h |
-| Short math RL (150 steps) | rl-abstain-v3 | 0.6 h |
-| Post-training total | | 21.4 h of 24 h |
+| Labelling 50k TriviaQA/NQ questions with sft-v3's own answers | | 1.8 h |
+| Abstention SFT on those labels, with chat and TinyGSM replay | sft-abstain-self-v3 | 0.8 h |
+| Math RL (GRPO-style, 150 steps, includes periodic evals) | rl-abstain-self-v3 | 0.9 h |
+| Post-training total | | 17.5 h of 24 h |
 
 Development compute isn't in these numbers: about 100 GPU-hours of speedruns, probes and test runs; the first two
 models (69 h, sharing one pretraining run); about 19 h of post-training branches and variants; and roughly 20 h of
@@ -83,8 +86,11 @@ evaluation and profiling.
   attention's 58k at our context lengths, are behind at equal tokens, and recall less from a passage.
 - **Smaller changes:** untied embeddings, looped layers, a 16×704 model in place of 16×640, and 1024-token context
   without task-like data all lost or tied at equal time.
-- **Supervised abstention replay inside math RL** (one stage instead of three) kept abstention but cost 1-3 points of
-  GSM8K; tuning its weight is in progress.
+- **Supervised abstention replay inside math RL** (one stage instead of three) kept abstention but answered fewer
+  factual questions correctly and got more reading questions wrong, at every replay weight: replay trains at RL's
+  small learning rate, and only the separate abstention SFT moved the model far enough.
+- **More RL or more data for math:** RL's GSM8K gain comes in the first 50 steps; 400 steps, a 3x larger problem pool,
+  code output prediction as a second task, and 2.5 h more TinyGSM SFT all tied.
 
 ### How experiments are judged
 
@@ -136,7 +142,8 @@ size, data mix and mid-training were decided on 3-hour runs and a short downstre
   of the mix is task-like text in the chat format (TinyGSM solutions, SQuAD reading, smol-smoltalk chat).
 - **Post-training:** one combined SFT at 1024 context (loss on the assistant's replies only), math RL on GSM8K's
   training split (32 problems × 16 samples per step, reward for a correct `#### answer`, the lowest reward for replies
-  that never end), then the abstention stage described above.
+  that never end). In the short recipe: SFT, relabelling with the SFT model's answers, the abstention SFT, then 150
+  steps of math RL.
 
 ## Data
 
@@ -205,17 +212,16 @@ python train.py --name=long-640 --compile=true --warmup_steps=200 --warmdown_fra
 T=--tokenizer=tokenizer/stem32k-v2.json
 python prepare_sft.py --out=sft-v3 --tinygsm_shards=12 --reading=1 --qa=1 --qa_chunks=10 --smoltalk_groups=230 --gsm8k_repeats=0 $T
 python sft.py --name=sft-v3 --init=../training_runs/long-640/final.pt --data_dir=../data/sft-v3
-python rl.py --name=rl-v3 --init=../training_runs/sft-v3/final.pt --problems=32 --steps=400
-python qa.py --relabel=../training_runs/rl-v3/final.pt --out=relabel-v3
-python prepare_sft.py --out=sft-abstain-v3 --qa=1 --qa_demos=relabel-v3 --tinygsm_shards=1 --tinygsm_groups=100 \
+python qa.py --relabel=../training_runs/sft-v3/final.pt --out=relabel-sftv3
+python prepare_sft.py --out=sft-abstain-sftv3 --qa=1 --qa_demos=relabel-sftv3 --tinygsm_shards=1 --tinygsm_groups=100 \
     --gsm8k_repeats=0 --smoltalk_groups=20 $T
-python sft.py --name=sft-abstain-v3 --init=../training_runs/rl-v3/final.pt --data_dir=../data/sft-abstain-v3 \
+python sft.py --name=sft-abstain-self-v3 --init=../training_runs/sft-v3/final.pt --data_dir=../data/sft-abstain-sftv3 \
     --lr=1e-4 --muon_lr=1e-4 --warmup_steps=30 --eval_every=200 --benchmarks=gsm8k,svamp,triviaqa,nq
-python rl.py --name=rl-abstain-v3 --init=../training_runs/sft-abstain-v3/final.pt --problems=32 --steps=150
+python rl.py --name=rl-abstain-self-v3 --init=../training_runs/sft-abstain-self-v3/final.pt --problems=32 --steps=150
 
-python posteval.py --val_data=sft-v3 ../training_runs/rl-abstain-v3/final.pt   # the full results table
-python budget.py rl-abstain-v3                                                # post-training time
-python chat.py ../training_runs/rl-abstain-v3/final.pt                        # chat in the terminal
+python posteval.py --val_data=sft-v3 ../training_runs/rl-abstain-self-v3/final.pt   # the full results table
+python budget.py rl-abstain-self-v3                                                # post-training time
+python chat.py ../training_runs/rl-abstain-self-v3/final.pt                        # chat in the terminal
 ```
 
 ## Project Structure
@@ -260,9 +266,11 @@ The original arXiv/PubMed pipeline (EDA notebook, preprocessing, tokenizer, data
 8. ~~**Third model**~~: retrained tokenizer, ClimbMix and Python in the mix, 16×640, mid-training, then the second
    model's post-training: math the same (GSM8K 40.4%), fewer wrong factual answers (TriviaQA 4.9%, 60% precision), in
    21.4 h of post-training.
-9. **Next:** variants of the third model's post-training from its saved stages (abstention replay inside math RL, more
-   TinyGSM), and better reading, which still limits correct factual answers. The steps are in
-   [RESEARCH.md](RESEARCH.md#backlog).
+9. ~~**Shorter post-training**~~: math RL's gain comes in its first 50 steps, so the first RL stage was dropped and
+   relabelling uses the SFT model: the same QA with fewer wrong answers (TriviaQA 4.0%, 65% precision), GSM8K 38.9%,
+   in 17.5 h.
+10. **Next:** turning majority vote's 6-point GSM8K gain into greedy accuracy, and better reading, which still limits
+    correct factual answers. The steps are in [RESEARCH.md](RESEARCH.md#backlog).
 
 ## System Specs
 
