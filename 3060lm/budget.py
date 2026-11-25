@@ -26,16 +26,19 @@ def lineage(stage: str) -> list[tuple[str, float]]:
     """(stage, minutes) from the given stage back to the first post-training stage."""
     runs = {r["name"]: r for r in load("results/sft.jsonl") + load("results/rl.jsonl")}  # the last record of a name wins
     relabels = {r["out"]: r for r in load("results/relabel.jsonl")}
-    chain = []
+    chain, counted = [], set()
     while stage in runs:
         r = runs[stage]
         minutes = r["train_min"] + r.get("eval_s", 0) / 60
         config = r.get("config", {})
         for data_dir in filter(None, [config.get("data_dir"), config.get("replay_data")]):  # SFT data, RL replay
             if (meta := (ROOT / "3060lm" / data_dir / "meta.json")).exists():
-                demos = json.loads(meta.read_text()).get("qa_demos")
-                if demos in relabels:
-                    chain.append((f"relabel {demos}", relabels[demos]["minutes"]))
+                meta = json.loads(meta.read_text())
+                # relabelled QA (qa_demos) and generated message sets (selfvote.py), each counted once per lineage
+                for name in [meta.get("qa_demos")] + meta.get("messages", []):
+                    if name in relabels and name not in counted:
+                        counted.add(name)
+                        chain.append((f"relabel {name}", relabels[name]["minutes"]))
         chain.append((stage, minutes))
         stage = Path(r["init"]).parent.name
     return chain
