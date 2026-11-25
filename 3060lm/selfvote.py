@@ -9,7 +9,8 @@ Questions: GSM8K's training split and the TinyGSM RL pool (data/math/tinygsm_rl.
 Writes data/qa/<out>.jsonl ({"messages": [...], "share", "majority", "gold"}) for prepare_sft.py --messages=<out>, and
 the generation minutes to results/relabel.jsonl, which budget.py counts toward the SFT trained on it.
 
-Usage: python selfvote.py ../training_runs/<name>/final.pt --out=vote-selfv3 [--k=8 --problems=16000 --min_share=0.5]
+Usage: python selfvote.py ../training_runs/<name>/final.pt --out=vote-selfv3 [--k=8 --problems=16000 --min_share=0.5
+           --tinygsm_start=0]
 """
 from collections import Counter
 import json
@@ -23,12 +24,12 @@ import numpy as np
 ROOT = Path(__file__).parent.parent
 
 
-def questions(n: int) -> list[tuple[str, float, str]]:
-    """(question, gold, source): all of GSM8K's training split, then the TinyGSM pool, n in all."""
+def questions(n: int, tinygsm_start: int = 0) -> list[tuple[str, float, str]]:
+    """(question, gold, source): all of GSM8K's training split, then the TinyGSM pool from tinygsm_start, n in all."""
     from rl import train_problems
     gsm8k = [(q, a, "gsm8k") for q, a in train_problems()]
     with open(ROOT / "data/math/tinygsm_rl.jsonl") as f:
-        tinygsm = [(p["question"], p["answer"], "tinygsm") for p in map(json.loads, f)]
+        tinygsm = [(p["question"], p["answer"], "tinygsm") for p in map(json.loads, f)][tinygsm_start:]
     return (gsm8k + tinygsm)[:n]
 
 
@@ -41,7 +42,7 @@ def main():
     start = time.time()
     model = load_model(checkpoint)
     tokenizer = model_tokenizer(model)
-    problems = questions(n)
+    problems = questions(n, int(args.get("tinygsm_start", 0)))  # a later round can take TinyGSM questions not yet used
     rng = np.random.default_rng(0)
     kept, stats = [], Counter()
     chunk = 2000  # questions per generate call, so progress shows and memory stays flat
