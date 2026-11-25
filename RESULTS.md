@@ -1003,6 +1003,28 @@ lineages have 250 RL steps (run under heavy CPU contention, load 13 on 12 cores,
   score, so suggestive rather than settled), and it slows the SVAMP slide that extra RL causes.
 - The cost is about 1.4 h of budget (sampling 0.8 h, SFT 0.1 h, RL 0.45 h) for a lineage at 18.9 h.
 
+Second round (`vote-r2` → `sft-vote-r2-v3` → `rl-vote-r2-v3`): rl-vote50-v3 (the current model after round 1) votes on
+GSM8K's training split again and the next 8,527 TinyGSM pool questions (57 min, slowed by CPU contention), then the
+same SFT (10,402 kept at ≥ 4 of 8) and 100 RL steps, saved at 50.
+
+| | rl-vote50-v3 (round 1) | rl-vote-r2-v3 @50 | rl-vote-r2-v3 @100 |
+|---|---:|---:|---:|
+| Majority right on GSM8K train (all / kept) | 50.5 / 74.2% (round 1's sampler) | 54.0 / 77.6% | |
+| GSM8K | 40.7% | 40.7% | 40.8% |
+| SVAMP | 53.6% | **57.2%** | 53.7% |
+| TriviaQA correct / wrong (score) | 6.7 / 3.2% (+0.035) | **8.1** / 3.9% (**+0.043**) | 7.4 / 3.6% (+0.038) |
+| NQ correct / wrong | 0.7 / 1.2% | 1.1 / 1.9% | 0.8 / 1.7% |
+| Reading, paragraph handed: correct / wrong | 19.9 / 10.9% | 21.5 / 13.0% | 21.4 / 12.3% |
+| HumanEval / MBPP | 4.9 / 4.6% | 5.5 / 3.8% | 7.3 / 4.0% |
+| Chat val loss | 1.5923 | 1.5862 | 1.5924 |
+| Post-training time (budget.py) | 18.9 h | 20.2 h | 20.5 h |
+
+- GSM8K doesn't compound: 40.7-40.8% after round 2, though the sampler's majorities got better (54.0% right on GSM8K
+  train against 50.5%).
+- At 50 RL steps, round 2 gives the best SVAMP and TriviaQA of the third model's runs (57.2%, 8.1% correct, +0.043),
+  and as in every run, the next 50 RL steps take SVAMP back down (53.7%) without helping GSM8K. RL past 50 steps after
+  an SFT keeps costing SVAMP; the 50-step checkpoint is the better stopping point.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
