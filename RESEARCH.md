@@ -56,6 +56,8 @@ seed before it's accepted.
 | Batches loaded on a background thread | get_batch takes 9.7 ms of a 269 ms micro-batch at 16×704 | Our profile |
 | Fused full-softmax loss | The head and loss cost 90 ms per micro-batch in the last 15%, on a materialized fp32 copy of the logits | Our profile |
 | Profile the throughput gap | Effective batch 32 ran at 43.1k tok/s and 64 at 40.5k, for an unknown reason | Our runs |
+| Dynamic dense connections (MUDD, DeepCrossAttention) | Value residual was one of the largest speedrun gains, and the trained model's last four layers take 70-84% of their attention values from layer 0, so a richer cross-layer path should pay. MUDD generalizes it: per-position weights over all earlier layers' outputs, separately for each layer's query, key, value and residual inputs, claimed equal to 1.8-2.4x the compute. Cheapest steps first: value residual from all earlier layers with per-head weights, then input-dependent weights. Throughput is the risk | Xiao et al. 2025; Heddes et al. 2025 |
+| Parallel attention and MLP | Attention and MLP read the same normed input and are summed (PaLM, GPT-J): one fewer sequential dependency per layer and room to fuse the QKV and MLP-in matmuls, which may matter at our 640 width; PaLM reported about 15% faster training at a small quality cost | Chowdhery et al. 2022 |
 
 **Revisit on longer runs, since 45 minutes can't settle them:** GQA, wider MLPs.
 
