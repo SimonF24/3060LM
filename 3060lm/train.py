@@ -57,6 +57,7 @@ class Config:
     logit_softcap: float = 0.0
     embed_skip: bool = False
     value_residual: bool = False
+    dense_value_residual: bool = False
     tokenizer: str = "tokenizer/stem32k.json"  # the one data_dir was tokenized with; stored in the model's config
     mixer: str = "attention"  # or "recurrent" or "deltanet" (model.py)
     attention_layers: list = field(default_factory=list)  # with mixer=recurrent, the layers that keep attention
@@ -124,7 +125,7 @@ def process_age_s() -> float:
 # Settings a run started with init_from must share with the run that saved stop.pt: the model, and everything that
 # sets the step's learning rate or the budget's length (the warmdown has to continue the same schedule)
 INIT_FROM_SAME = ["vocab_size", "model_dim", "num_layers", "num_heads", "num_kv_heads", "qk_norm", "tie_embeddings",
-                  "activation", "mlp_dim", "embed_dim", "loop_start", "loop_end", "num_loops", "value_residual",
+                  "activation", "mlp_dim", "embed_dim", "loop_start", "loop_end", "num_loops", "value_residual", "dense_value_residual",
                   "time_budget_min", "token_budget_M", "lr", "muon_lr", "embed_lr", "head_lr", "warmup_steps",
                   "warmdown_frac", "beta2", "weight_decay", "tokenizer", "count_startup"]
 
@@ -359,6 +360,7 @@ def main():
                                   mlp_dim=cfg.mlp_dim, embed_dim=cfg.embed_dim, loop_start=cfg.loop_start,
                                   loop_end=cfg.loop_end, num_loops=cfg.num_loops,
                                   logit_softcap=cfg.logit_softcap, embed_skip=cfg.embed_skip, value_residual=cfg.value_residual,
+                                  dense_value_residual=cfg.dense_value_residual,
                                   bigram_rows=cfg.bigram_rows, mixer=cfg.mixer, attention_layers=cfg.attention_layers,
                                   tokenizer=cfg.tokenizer)
     model = Transformer(model_cfg).cuda()

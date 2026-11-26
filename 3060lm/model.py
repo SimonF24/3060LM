@@ -33,6 +33,9 @@ class TransformerConfig:
     bigram_rows: int = 0 # if > 0, add a zero-initialized embedding of the hashed (previous, current) token pair
     embed_skip: bool = False # add the token embedding back in before every block, with a learned scale starting at 0
     value_residual: bool = False # mix the first layer's attention values into every later layer's, with a learned weight
+    # Dense value residual: every later layer's values are a learned per-head mix of its own and every earlier layer's
+    # values (starting as value_residual: half its own, half the first layer's); replaces value_residual
+    dense_value_residual: bool = False
     # Weight sharing: layers[loop_start:loop_end] run num_loops times in a row
     loop_start: int = 0
     loop_end: int = 0
@@ -203,6 +206,13 @@ class TransformerBlock(nn.Module):
                 self.beta_proj = nn.Linear(config.model_dim, h, bias=False)
         if config.value_residual:
             self.value_mix = nn.Parameter(torch.tensor(0.5))
+        if config.dense_value_residual and layer > 0:
+            if self.recurrent or config.value_residual:
+                raise ValueError("dense_value_residual replaces value_residual and needs attention layers")
+            self.value_own = nn.Parameter(torch.full((config.num_kv_heads,), 0.5))
+            prev = torch.zeros(layer, config.num_kv_heads)
+            prev[0] = 0.5
+            self.value_prev = nn.Parameter(prev.flatten())  # 1D, so AdamW takes it rather than Muon
         
         # Projection matrices for query, key, and value
         # These will be reshaped to (num_heads, head_dim) for multi-head attention
@@ -270,7 +280,15 @@ class TransformerBlock(nn.Module):
         k = k.view(batch_size, seq_len, self.config.num_kv_heads, self.config.head_dim).transpose(1, 2)
         v = v.view(batch_size, seq_len, self.config.num_kv_heads, self.config.head_dim).transpose(1, 2)
         # Value residual: later layers blend in the first layer's values, which are returned for them to use
-        if v_first is None:
+        if self.config.dense_value_residual:  # v_first is then the list of every earlier layer's own values
+            values = [] if v_first is None else v_first
+            if values:
+                prev = self.value_prev.view(len(values), -1).to(v.dtype)
+                mixed = self.value_own.view(1, -1, 1, 1).to(v.dtype) * v + torch.einsum("jbhtd,jh->bhtd", torch.stack(values), prev)
+            else:
+                mixed = v
+            v_first, v = values + [v], mixed
+        elif v_first is None:
             v_first = v
         elif self.config.value_residual:
             v = self.value_mix * v + (1 - self.value_mix) * v_first
