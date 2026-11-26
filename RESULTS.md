@@ -1067,7 +1067,8 @@ each, run alternately on a nearly idle CPU:
 |---|---|---:|---:|---:|---:|---:|
 | 33a / 33d | value residual (19a): own and layer 0's, λ and 1-λ, one λ per layer | 1.1701 / 1.1700 | 1.2002 / 1.2005 | 1.1000 / 1.0988 | 164-166M | 60.8-61.6k |
 | 33b / 33c | dense: own and every earlier layer's, learned per head | 1.1862 / 1.1866 | 1.2151 / 1.2160 | 1.1187 / 1.1178 | 131M | 48.3-48.8k |
-| 33e / 33f | free: own and layer 0's, two unconstrained weights per head | **1.1680 / 1.1682** | 1.1981 / 1.1987 | 1.0977 / 1.0970 | 163-166M | 60.2-61.3k |
+| 33e / 33f | free: own and layer 0's, two unconstrained weights per head | 1.1680 / 1.1682 | 1.1981 / 1.1987 | 1.0977 / 1.0970 | 163-166M | 60.2-61.3k |
+| 33g / 33h | dynamic: free, plus per-position terms on both weights from the layer's normed input (a zero-initialized linear map) | **1.1680 / 1.1653** | 1.1983 / 1.1962 | 1.0973 / 1.0933 | 158-162M | 58.7-60.1k |
 
 - **Dense loses (+0.016):** stacking and mixing every earlier layer's values costs 20% of throughput, hence 20% fewer
   tokens. And it isn't using the extra paths: the learned weights on layers 1 to i-1 stay near zero (-0.11 to +0.0),
@@ -1077,9 +1078,13 @@ each, run alternately on a nearly idle CPU:
   constraint and giving each head its own pair. The two seeds of each recipe agree to 0.0002 here, so the gain is
   consistent, but it's a fifth of the usual 0.01 margin. The learned weights: layer 0's weight 0.1-0.9 in the first
   layers and 1.2-2.9 in the last four, own 0.4-1.4.
-- Free value residual costs nothing (22 more scalars), so it's a candidate for the next base, not yet adopted.
-  MUDD's input-dependent weights would add the dense version's cost without, on this evidence, anything to use but
-  layer 0; the next cheap test there would be per-position weights on layer 0's values alone.
+- **Dynamic gains a little more:** 1.1667 on average, 0.0014 under free and 0.0034 under value residual, for 2.5% of
+  throughput (11 linear maps from the model width to 16 numbers). Its seeds differ by 0.0027, so the seed-agreement of
+  the other pairs was luck and the margins here are within noise of each other; only "free and dynamic both beat
+  value residual, by 0.002-0.003" holds up across all four runs.
+- Neither clears the 0.01 margin. Free value residual is the zero-cost change and the one to carry into the next base
+  (or a 3-hour check); dynamic may add a little on top. On this evidence MUDD's full version would pay the dense
+  version's cost for paths the model doesn't use.
 
 ## Target-text validation BPB (`targetval.py`)
 
