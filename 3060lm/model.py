@@ -39,6 +39,9 @@ class TransformerConfig:
     # Free value residual: values = a * own + b * first layer's, a and b learned per head and unconstrained (starting at
     # 0.5 each, as value_residual); the dense version learned b > 1 in deep layers, which value_residual's a + b = 1 forbids
     free_value_residual: bool = False
+    # With free_value_residual: both weights also get a per-position term from the layer's normed input (a zero-initialized
+    # linear map to two numbers per head), MUDD's input-dependent weights restricted to the first layer's values
+    dynamic_value_residual: bool = False
     # Weight sharing: layers[loop_start:loop_end] run num_loops times in a row
     loop_start: int = 0
     loop_end: int = 0
@@ -214,6 +217,9 @@ class TransformerBlock(nn.Module):
                 raise ValueError("free_value_residual replaces value_residual and needs attention layers")
             self.value_own = nn.Parameter(torch.full((config.num_kv_heads,), 0.5))
             self.value_first = nn.Parameter(torch.full((config.num_kv_heads,), 0.5))
+            if config.dynamic_value_residual:
+                self.value_gate = nn.Linear(config.model_dim, 2 * config.num_kv_heads, bias=False)
+                nn.init.zeros_(self.value_gate.weight)
         if config.dense_value_residual and layer > 0:
             if self.recurrent or config.value_residual:
                 raise ValueError("dense_value_residual replaces value_residual and needs attention layers")
@@ -299,7 +305,11 @@ class TransformerBlock(nn.Module):
         elif v_first is None:
             v_first = v
         elif self.config.free_value_residual:
-            v = self.value_own.view(1, -1, 1, 1).to(v.dtype) * v + self.value_first.view(1, -1, 1, 1).to(v.dtype) * v_first
+            own, first = self.value_own.view(1, -1, 1, 1).to(v.dtype), self.value_first.view(1, -1, 1, 1).to(v.dtype)
+            if self.config.dynamic_value_residual:  # (batch, seq, 2 * heads) -> two (batch, heads, seq, 1) terms
+                gate = self.value_gate(x).transpose(1, 2).unsqueeze(-1)
+                own, first = own + gate[:, 0::2], first + gate[:, 1::2]
+            v = own * v + first * v_first
         elif self.config.value_residual:
             v = self.value_mix * v + (1 - self.value_mix) * v_first
         if self.config.qk_norm:
@@ -456,6 +466,9 @@ class Transformer(nn.Module):
         
         if config.bigram_rows > 0:
             nn.init.zeros_(self.bigram_embedding.weight)
+        for name, p in self.named_parameters():  # the dynamic value-residual gates start at zero (free value residual)
+            if name.endswith("value_gate.weight"):
+                nn.init.zeros_(p)
 
         # Scaling residual-writing projections by 1/sqrt(2 * num_layers) to stabilize training
         residual_std = 0.02 / math.sqrt(2 * config.num_layers)
