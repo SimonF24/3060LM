@@ -24,13 +24,12 @@ change against it. Every run, including the ones that didn't help, is in [RESULT
 
 ## Results
 
-**The current model is rl-vote-r2-v3 at 50 RL steps** (`training_runs/rl-vote-r2-v3/step50.pt`), an 84M-parameter
-model: GSM8K 40.7% and SVAMP 57.2% (held out, never trained on), solving problems by writing Python that the tool runs.
+**The current model is rl-vote-r2-50-v3** (`training_runs/current/final.pt`), an 84M-parameter model: GSM8K 40.7% and SVAMP 57.2% (held out, never trained on), solving problems by writing Python that the tool runs.
 On TriviaQA it searches Wikipedia and answers 8.1% correctly, 3.9% wrongly, and says "I don't know" to the rest, so
 it's right 68% of the time when it answers. With a
 majority vote over 16 samples, an earlier model reaches 46.8% on GSM8K (reported separately: it's test-time compute).
 
-| | Model 1 (rl-curriculum) | Model 2 (rl-abstain) | Model 3 (rl-abstain-v3) | Model 3, short recipe (rl-abstain-self-v3) | **Model 3, short recipe + 2 vote rounds (rl-vote-r2-v3)** |
+| | Model 1 (rl-curriculum) | Model 2 (rl-abstain) | Model 3 (rl-abstain-v3) | Model 3, short recipe (rl-abstain-self-v3) | **Model 3, short recipe + 2 vote rounds (rl-vote-r2-50-v3)** |
 |---|---:|---:|---:|---:|---:|
 | Parameters, pretraining tokens | 101M, 2.15B | 101M, 2.15B | 84M, 2.94B | 84M, 2.94B | 84M, 2.94B |
 | GSM8K (test, with the Python tool) | 33.6% | **40.8%** | 40.4% | 38.9% | 40.7% |
@@ -51,7 +50,7 @@ The math relies on TinyGSM, 12M grade-school problems with Python solutions writ
 10-gram decontamination against GSM8K test and SVAMP. That borrowed data is the biggest single source of the math
 score (GSM8K 1.8% with GSM8K's own solutions and a calculator, 10.9% after TinyGSM SFT, 41% after more TinyGSM and RL).
 
-Training time in the current model (`python budget.py rl-vote-r2-v3`, less the 50 RL steps after the one kept):
+Training time in the current model (`python budget.py rl-vote-r2-50-v3`):
 
 | Stage | Run | Time |
 |---|---|---:|
@@ -65,7 +64,7 @@ Training time in the current model (`python budget.py rl-vote-r2-v3`, less the 5
 | Math RL (100 steps) | rl-vote50-v3 | 0.5 h |
 | Majority vote, round 2 (from rl-vote50-v3, 8.5k new TinyGSM questions) | | 0.9 h |
 | SFT on round 2's majority-agreeing replies | sft-vote-r2-v3 | 0.1 h |
-| Math RL (50 steps) | rl-vote-r2-v3 | 0.3 h |
+| Math RL (50 steps) | rl-vote-r2-50-v3 | 0.3 h |
 | Post-training total | | 20.2 h of 24 h |
 
 Development compute isn't in these numbers: about 100 GPU-hours of speedruns, probes and test runs; the first two
@@ -241,11 +240,12 @@ python prepare_sft.py --out=sft-vote-r2-v3 --messages=vote-r2 --qa=1 --qa_demos=
     --smoltalk_groups=5 --gsm8k_repeats=0 $T
 python sft.py --name=sft-vote-r2-v3 --init=../training_runs/rl-vote50-v3/final.pt --data_dir=../data/sft-vote-r2-v3 \
     --lr=5e-5 --muon_lr=5e-5 --warmup_steps=10 --eval_every=50 --benchmarks=gsm8k,svamp
-python rl.py --name=rl-vote-r2-v3 --init=../training_runs/sft-vote-r2-v3/final.pt --problems=32 --steps=50
+python rl.py --name=rl-vote-r2-50-v3 --init=../training_runs/sft-vote-r2-v3/final.pt --problems=32 --steps=50
+ln -sfn rl-vote-r2-50-v3 ../training_runs/current                              # training_runs/current: the current model
 
-python posteval.py --val_data=sft-v3 ../training_runs/rl-vote-r2-v3/final.pt   # the full results table
-python budget.py rl-vote-r2-v3                                                # post-training time
-python chat.py ../training_runs/rl-vote-r2-v3/final.pt                        # chat in the terminal
+python posteval.py --val_data=sft-v3 ../training_runs/current/final.pt   # the full results table
+python budget.py rl-vote-r2-50-v3                                        # post-training time
+python chat.py ../training_runs/current/final.pt                         # chat in the terminal
 ```
 
 ## Project Structure
