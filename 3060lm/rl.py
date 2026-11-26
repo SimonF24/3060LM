@@ -50,6 +50,12 @@ class RLConfig:
     # "tinygsm": problems from TinyGSM shard 12 (never in SFT), answers from running their solutions, with 3+ steps
     # (prepare_sft.py --rl_pool=1 builds data/math/tinygsm_rl.jsonl), rewarded like GSM8K
     tinygsm_fraction: float = 0.5  # with several tasks, the share of each step's problems from the TinyGSM pool
+    # "reading": the reply starts with a search call and results that contain an accepted answer, and the model writes
+    # the answer (or abstains). Items: TriviaQA/NQ training questions from relabel-sftv3 whose real BM25 results hold an
+    # answer, and as many SQuAD reading items (own paragraph among distractors). Reward 1 correct, 0 abstain,
+    # reading_wrong wrong
+    reading_fraction: float = 0.25
+    reading_wrong: float = -1.0
     qa_fraction: float = 0.5  # with several tasks, the share of each step's problems that are QA
     code_fraction: float = 0.5  # with several tasks, the share of each step's problems that are code output prediction
     # The QA reward for a wrong answer by stage, as [[fraction of steps, reward], ...]. A curriculum such as
@@ -100,8 +106,28 @@ def reward(reply_text: str, gold: float) -> float:
     return float(answer is not None and math.isclose(float(answer), gold, abs_tol=1e-4))
 
 
+def reading_problems(relabel: str = "relabel-sftv3") -> list[tuple[str, dict]]:
+    """(question, {"answers", "prefix"}): retrieved items whose search results contain an answer, then SQuAD items."""
+    from qa import DEMOS, find_answer
+    retrieved = []
+    for name in ["triviaqa", "nq"]:
+        answers = dict(load_questions(name, "train"))
+        with open(DEMOS / f"{relabel}_{name}.jsonl") as f:
+            for d in map(json.loads, f):
+                prefix = d["reply"].rsplit("#### ", 1)[0]
+                if d["question"] in answers and find_answer(prefix, answers[d["question"]]):
+                    retrieved.append((d["question"], {"answers": answers[d["question"]], "prefix": prefix}))
+    with open(DEMOS / "reading_squad_train.jsonl") as f:
+        squad = [(d["question"], {"answers": d["answers"], "prefix": d["prefix"]})
+                 for d in map(json.loads, (line for _, line in zip(range(len(retrieved)), f)))]
+    print(f"reading: {len(retrieved):,} retrieved items, {len(squad):,} SQuAD items", flush=True)
+    return retrieved + squad
+
+
 def task_problems(task: str) -> list[tuple[str, object]]:
     """(question, answer) pairs: a number for math, a list of accepted answers for QA."""
+    if task == "reading":
+        return reading_problems()
     if task == "math":
         return train_problems()
     if task == "tinygsm":
@@ -113,7 +139,10 @@ def task_problems(task: str) -> list[tuple[str, object]]:
     return load_questions("triviaqa", "train") + load_questions("nq", "train")
 
 
-def task_reward(task: str, reply_text: str, answer, qa_wrong: float = REWARDS["wrong"]) -> float:
+def task_reward(task: str, reply_text: str, answer, qa_wrong: float = REWARDS["wrong"], reading_wrong: float = -1.0) -> float:
+    if task == "reading":
+        outcome = grade(reply_text, answer["answers"])
+        return reading_wrong if outcome == "wrong" else REWARDS[outcome]
     if task in ("math", "tinygsm"):
         return reward(reply_text, answer)
     if task == "code":
@@ -121,6 +150,17 @@ def task_reward(task: str, reply_text: str, answer, qa_wrong: float = REWARDS["w
         return code_reward(reply_text, answer)
     outcome = grade(reply_text, answer)
     return qa_wrong if outcome == "wrong" else REWARDS[outcome]
+
+
+def task_prompt(tokenizer, task: str, question: str, answer) -> list[int]:
+    """The chat prompt, and for reading, the search call and results the reply starts from (tokenized piece by piece,
+    as qa.evaluate_reading does; they're in the prompt, so they're never trained on)."""
+    from chat import segments
+    ids = prompt_ids(tokenizer, [{"role": "user", "content": question}])
+    if task == "reading":
+        for piece, _ in segments(answer["prefix"]):
+            ids += tokenizer.encode(piece).ids if piece else []
+    return ids
 
 
 def policy_loss(model, batch: list[tuple[list[int], list[int], float]], n_tokens: int, reference=None,
@@ -178,7 +218,8 @@ def main():
     # With several tasks, QA, code and TinyGSM take their fractions of each step's problems and the first task the rest
     per_step = {tasks[0]: cfg.problems}
     if len(tasks) > 1:
-        for task, fraction in [("qa", cfg.qa_fraction), ("code", cfg.code_fraction), ("tinygsm", cfg.tinygsm_fraction)]:
+        for task, fraction in [("qa", cfg.qa_fraction), ("code", cfg.code_fraction), ("tinygsm", cfg.tinygsm_fraction),
+                               ("reading", cfg.reading_fraction)]:
             if task in tasks and task != tasks[0]:
                 per_step[task] = round(cfg.problems * fraction)
         per_step[tasks[0]] = cfg.problems - sum(v for k, v in per_step.items() if k != tasks[0])
@@ -228,6 +269,13 @@ def main():
             result = evaluate_output(model, tokenizer, limit=limit)
             scores["code_output"] = {k: v for k, v in result.items() if k != "examples"}
             writer.add_scalar("eval/code_output", result["accuracy"], step)
+        if "reading" in tasks:
+            from qa import evaluate_reading
+            for which in ["squad", "retrieved"]:
+                result = evaluate_reading(model, tokenizer, which, limit=limit or (2000 if which == "squad" else 1000))
+                result["score"] = round(result["correct"] - result["wrong"], 4)
+                scores[f"reading_{which}"] = {k: v for k, v in result.items() if k != "examples"}
+                writer.add_scalar(f"eval/reading_{which}", result["score"], step)
         if "qa" in tasks or replay is not None:  # replay of abstention labels: watch whether RL erodes it
             for benchmark in ["triviaqa", "nq"]:
                 # limit 0 (the final eval): the first 2,000 TriviaQA questions and all of NQ, as posteval.py
@@ -266,7 +314,7 @@ def main():
         t0 = time.perf_counter()
         batch = [(task, *pools[task][i]) for task in tasks
                  for i in orders[task][step * per_step[task]:(step + 1) * per_step[task]]]
-        prompts = [prompt_ids(tokenizer, [{"role": "user", "content": q}]) for _, q, _ in batch for _ in range(cfg.group)]
+        prompts = [task_prompt(tokenizer, task, q, a) for task, q, a in batch for _ in range(cfg.group)]
         model.eval()
         replies = generate(model, prompts, cfg.max_new_tokens, temperature=cfg.temperature, top_k=0,
                            batch_size=cfg.gen_batch, tokenizer=tokenizer, details=True)
@@ -275,8 +323,10 @@ def main():
         qa_wrong = stage_value(cfg.qa_wrong_schedule, step / cfg.steps, REWARDS["wrong"])
         # A reply that never ends (runs to max_new_tokens) gets its task's lowest reward whatever it contains:
         # otherwise only the first answer is graded and nothing stops the model from rambling on after it (rl-v3)
+        lowest = {"qa": qa_wrong, "reading": cfg.reading_wrong}
         rewards = torch.tensor([task_reward(batch[i // cfg.group][0], tokenizer.decode(r["tokens"]), batch[i // cfg.group][2],
-                                            qa_wrong) if r["ended"] else (qa_wrong if batch[i // cfg.group][0] == "qa" else 0.0)
+                                            qa_wrong, cfg.reading_wrong) if r["ended"]
+                                else lowest.get(batch[i // cfg.group][0], 0.0)
                                 for i, r in enumerate(replies)]).view(cfg.problems, cfg.group)
         advantages = (rewards - rewards.mean(1, keepdim=True)).flatten().tolist()
         sequences = []
