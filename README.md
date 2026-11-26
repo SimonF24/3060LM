@@ -24,32 +24,34 @@ change against it. Every run, including the ones that didn't help, is in [RESULT
 
 ## Results
 
-**The current model is rl-vote50-v3**, an 84M-parameter model: GSM8K 40.7% and SVAMP 53.6% (held out, never trained
-on), solving problems by writing Python that the tool runs. On TriviaQA it searches Wikipedia and answers 6.7%
-correctly, 3.2% wrongly, and says "I don't know" to the rest, so it's right 68% of the time when it answers. With a
+**The current model is rl-vote-r2-v3 at 50 RL steps** (`training_runs/rl-vote-r2-v3/step50.pt`), an 84M-parameter
+model: GSM8K 40.7% and SVAMP 57.2% (held out, never trained on), solving problems by writing Python that the tool runs.
+On TriviaQA it searches Wikipedia and answers 8.1% correctly, 3.9% wrongly, and says "I don't know" to the rest, so
+it's right 68% of the time when it answers. With a
 majority vote over 16 samples, an earlier model reaches 46.8% on GSM8K (reported separately: it's test-time compute).
 
-| | Model 1 (rl-curriculum) | Model 2 (rl-abstain) | Model 3 (rl-abstain-v3) | Model 3, short recipe (rl-abstain-self-v3) | **Model 3, short recipe + vote (rl-vote50-v3)** |
+| | Model 1 (rl-curriculum) | Model 2 (rl-abstain) | Model 3 (rl-abstain-v3) | Model 3, short recipe (rl-abstain-self-v3) | **Model 3, short recipe + 2 vote rounds (rl-vote-r2-v3)** |
 |---|---:|---:|---:|---:|---:|
 | Parameters, pretraining tokens | 101M, 2.15B | 101M, 2.15B | 84M, 2.94B | 84M, 2.94B | 84M, 2.94B |
-| GSM8K (test, with the Python tool) | 33.6% | **40.8%** | 40.4% | 38.9% | **40.7%** |
-| SVAMP (all 1,000, never trained on) | 51.6% | **55.8%** | 55.1% | 54.3% | 53.6% |
-| TriviaQA with search: correct / wrong | 0.0 / 0.8% | 7.5 / 7.8% | 7.5 / 4.9% | 7.5 / 4.0% | 6.7 / **3.2%** |
+| GSM8K (test, with the Python tool) | 33.6% | **40.8%** | 40.4% | 38.9% | 40.7% |
+| SVAMP (all 1,000, never trained on) | 51.6% | 55.8% | 55.1% | 54.3% | **57.2%** |
+| TriviaQA with search: correct / wrong | 0.0 / 0.8% | 7.5 / 7.8% | 7.5 / 4.9% | 7.5 / **4.0%** | **8.1** / 3.9% |
 | Precision when answering TriviaQA | | 49% | 60% | 65% | **68%** |
-| HumanEval / MBPP (pass@1) | | 0.6 / 2.0% | 4.9 / 4.6% | 4.9 / 4.4% | 4.9 / 4.6% |
-| Post-training time | 21.0 h | 24.0 h | 21.4 h | **17.5 h** | 18.9 h |
+| HumanEval / MBPP (pass@1) | | 0.6 / 2.0% | 4.9 / 4.6% | 4.9 / 4.4% | 5.5 / 3.8% |
+| Post-training time | 21.0 h | 24.0 h | 21.4 h | **17.5 h** | 20.2 h |
 
 The short recipe drops the third model's first math RL and relabels with the SFT model instead: the same factual QA
-and reading with fewer wrong answers, GSM8K within noise, and 3.9 h less. The current model adds majority-vote
-distillation: it samples 8 answers to 16k training questions, an SFT on replies that agree with the majority (no gold
-answers used), then 100 more steps of math RL. That gives back the 1.5 GSM8K points (1.7 over the same RL without the
-vote data), with fewer wrong factual and reading answers but also fewer right ones.
+and reading with fewer wrong answers, GSM8K within noise, and 3.9 h less. The current model adds two rounds of
+majority-vote distillation: the model samples 8 answers to 16k training questions, an SFT on replies that agree with
+the majority (no gold answers used), then math RL. Round 1 (100 RL steps) gives back the 1.5 GSM8K points (1.7 over
+the same RL without the vote data); round 2, stopped at 50 RL steps, keeps GSM8K and adds 3.6 points of SVAMP and the
+best factual QA so far.
 
 The math relies on TinyGSM, 12M grade-school problems with Python solutions written by GPT-3.5, used for SFT after
 10-gram decontamination against GSM8K test and SVAMP. That borrowed data is the biggest single source of the math
 score (GSM8K 1.8% with GSM8K's own solutions and a calculator, 10.9% after TinyGSM SFT, 41% after more TinyGSM and RL).
 
-Training time in the current model (`python budget.py rl-vote50-v3`):
+Training time in the current model (`python budget.py rl-vote-r2-v3`, less the 50 RL steps after the one kept):
 
 | Stage | Run | Time |
 |---|---|---:|
@@ -61,7 +63,10 @@ Training time in the current model (`python budget.py rl-vote50-v3`):
 | Majority vote: 8 samples for each of 16k training questions | | 0.8 h |
 | SFT on the majority-agreeing replies, with QA and chat replay | sft-vote50-v3 | 0.1 h |
 | Math RL (100 steps) | rl-vote50-v3 | 0.5 h |
-| Post-training total | | 18.9 h of 24 h |
+| Majority vote, round 2 (from rl-vote50-v3, 8.5k new TinyGSM questions) | | 0.9 h |
+| SFT on round 2's majority-agreeing replies | sft-vote-r2-v3 | 0.1 h |
+| Math RL (50 steps) | rl-vote-r2-v3 | 0.3 h |
+| Post-training total | | 20.2 h of 24 h |
 
 Development compute isn't in these numbers: about 100 GPU-hours of speedruns, probes and test runs; the first two
 models (69 h, sharing one pretraining run); about 19 h of post-training branches and variants; and roughly 20 h of
@@ -149,7 +154,7 @@ size, data mix and mid-training were decided on 3-hour runs and a short downstre
 - **Post-training:** one combined SFT at 1024 context (loss on the assistant's replies only), math RL on GSM8K's
   training split (32 problems × 16 samples per step, reward for a correct `#### answer`, the lowest reward for replies
   that never end). Current: SFT, relabelling with the SFT model's answers, the abstention SFT, 150 steps of math RL,
-  majority-vote SFT, then 100 more steps of math RL.
+  then two rounds of majority-vote SFT each followed by math RL (100 steps, then 50).
 
 ## Data
 
@@ -231,10 +236,16 @@ python prepare_sft.py --out=sft-vote50-v3 --messages=vote-selfv3 --qa=1 --qa_dem
 python sft.py --name=sft-vote50-v3 --init=../training_runs/rl-abstain-self-v3/final.pt --data_dir=../data/sft-vote50-v3 \
     --lr=5e-5 --muon_lr=5e-5 --warmup_steps=10 --eval_every=50 --benchmarks=gsm8k,svamp
 python rl.py --name=rl-vote50-v3 --init=../training_runs/sft-vote50-v3/final.pt --problems=32 --steps=100
+python selfvote.py ../training_runs/rl-vote50-v3/final.pt --out=vote-r2 --k=8 --problems=16000 --tinygsm_start=8527
+python prepare_sft.py --out=sft-vote-r2-v3 --messages=vote-r2 --qa=1 --qa_demos=relabel-sftv3 --qa_chunks=2 \
+    --smoltalk_groups=5 --gsm8k_repeats=0 $T
+python sft.py --name=sft-vote-r2-v3 --init=../training_runs/rl-vote50-v3/final.pt --data_dir=../data/sft-vote-r2-v3 \
+    --lr=5e-5 --muon_lr=5e-5 --warmup_steps=10 --eval_every=50 --benchmarks=gsm8k,svamp
+python rl.py --name=rl-vote-r2-v3 --init=../training_runs/sft-vote-r2-v3/final.pt --problems=32 --steps=50
 
-python posteval.py --val_data=sft-v3 ../training_runs/rl-vote50-v3/final.pt   # the full results table
-python budget.py rl-vote50-v3                                                # post-training time
-python chat.py ../training_runs/rl-vote50-v3/final.pt                        # chat in the terminal
+python posteval.py --val_data=sft-v3 ../training_runs/rl-vote-r2-v3/final.pt   # the full results table
+python budget.py rl-vote-r2-v3                                                # post-training time
+python chat.py ../training_runs/rl-vote-r2-v3/final.pt                        # chat in the terminal
 ```
 
 ## Project Structure
@@ -283,10 +294,9 @@ The original arXiv/PubMed pipeline (EDA notebook, preprocessing, tokenizer, data
 9. ~~**Shorter post-training**~~: math RL's gain comes in its first 50 steps, so the first RL stage was dropped and
    relabelling uses the SFT model: the same QA with fewer wrong answers (TriviaQA 4.0%, 65% precision), GSM8K 38.9%,
    in 17.5 h.
-10. ~~**Majority-vote distillation**~~: SFT on the model's own majority-agreeing replies, then RL: GSM8K 40.7%, 1.7 points
-    over the same RL without it, in 18.9 h.
-11. **Next:** a second round of vote distillation, the cross-layer and MoE speedrun ideas, and better reading, which
-    still limits correct factual answers. The steps are in [RESEARCH.md](RESEARCH.md#backlog).
+10. ~~**Majority-vote distillation**~~: SFT on the model's own majority-agreeing replies, then RL, two rounds: GSM8K
+    40.7% (1.7 points over the same RL without it), SVAMP 57.2%, TriviaQA 8.1% correct at 68% precision, in 20.2 h.
+11. **Next:** the cross-layer and MoE speedrun ideas, and better reading, which still limits correct factual answers. The steps are in [RESEARCH.md](RESEARCH.md#backlog).
 
 ## System Specs
 
