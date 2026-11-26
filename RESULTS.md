@@ -1025,6 +1025,37 @@ same SFT (10,402 kept at ≥ 4 of 8) and 100 RL steps, saved at 50.
   and as in every run, the next 50 RL steps take SVAMP back down (53.7%) without helping GSM8K. RL past 50 steps after
   an SFT keeps costing SVAMP; the 50-step checkpoint is the better stopping point.
 
+## Reading as an RL task (`rl-read1-v3`, `rl-read05-v3`)
+
+Reading limits factual QA: with retrieved passages that contain an answer, the current model answers 8.1% correctly
+and abstains on 90%. RL on reading, since SFT after RL costs math: from sft-vote-r2-v3 (the stage before the current
+model), math RL with a quarter of each step's 32 problems from a reading task. The reply starts from a search call and
+results that hold an accepted answer: 22,167 TriviaQA/NQ training questions whose real BM25 results (from the
+relabel-sftv3 searches) contain an answer, and as many SQuAD reading items. Reward 1 for a correct answer, 0 for
+abstaining, and -1 or -0.5 for a wrong one. 100 steps, saved at 50 (about 35 min each).
+
+| | rl-vote-r2-50-v3 (current, math only) | wrong -1 @50 / @100 | wrong -0.5 @50 / @100 |
+|---|---:|---:|---:|
+| Reading, paragraph handed: correct / abstain / wrong | 21.5 / 65.5 / 13.0 | 9.9 / 86.9 / 3.2 · 7.9 / 89.6 / 2.5 | 31.4 / 41.4 / 27.2 · 30.2 / 42.8 / 27.0 |
+| Reading, retrieved: correct / abstain / wrong | 8.1 / 90.5 / 1.4 | 5.1 / 94.2 / 0.7 · 6.6 / 91.6 / 1.7 | 17.2 / 73.0 / 9.8 · 18.5 / 70.0 / 11.4 |
+| TriviaQA correct / abstain / wrong (score) | 8.1 / 88.0 / 3.9 (+0.043) | 5.1 / 92.8 / 2.1 (+0.030) · 5.8 / 91.2 / 3.0 (+0.027) | 13.7 / 73.0 / 13.2 (+0.004) · 14.8 / 70.5 / 14.7 (+0.002) |
+| NQ correct / wrong (score) | 1.1 / 1.9 (-0.008) | 0.7 / 1.4 · 1.2 / 2.7 (-0.015) | 3.4 / 11.3 · 3.9 / 12.1 (-0.082) |
+| GSM8K / SVAMP | 40.7 / 57.2 | 41.5 / 55.1 · 39.6 / 58.8 | 39.6 / 52.7 · 41.7 / 57.6 |
+| Post-training time (budget.py) | 20.2 h | 20.2 / 20.5 h | 20.2 / 20.5 h |
+
+- The reward for a wrong answer sets where the model draws the line, and little else. At -1 it answers less (SQuAD
+  reading 13% of the time, at 76% precision, against 34.5% at 62%); at -0.5 it answers far more (59%, at 54%
+  precision), and on TriviaQA it nearly doubles correct answers (14.8%, the most of any model) with almost four times
+  the wrong ones, so the +1/-1 score falls to zero. Answering pays when the model's chance of being right beats
+  wrong/(1 + wrong), 50% at -1 and 33% at -0.5, and the precisions land near those lines.
+- These points sit on one risk-coverage curve: more answers, lower precision, at about the rate the threshold implies.
+  No sign that reading itself got better, the same as QA RL earlier (it only moved the answering threshold).
+- Math is unaffected (GSM8K 39.6-41.7%, SVAMP 52.7-58.8%, all within noise of each other).
+- Not adopted: under the +1 / 0 / -1 score the current model stays best. If precision mattered less (a -0.5 penalty
+  for wrong answers, or a score of correct alone), rl-read05-v3 would win on factual QA. A skill gain needs a
+  different signal than outcome reward on whether to answer: more reading data in SFT (before RL), or a
+  confidence threshold chosen at inference (Measurement item 1).
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
