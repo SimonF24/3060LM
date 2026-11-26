@@ -1056,6 +1056,31 @@ abstaining, and -1 or -0.5 for a wrong one. 100 steps, saved at 50 (about 35 min
   different signal than outcome reward on whether to answer: more reading data in SFT (before RL), or a
   confidence threshold chosen at inference (Measurement item 1).
 
+## Cross-layer value residual speedruns (33)
+
+Value residual was one of the largest speedrun gains (15a/16a), and in the trained 24-hour base the last four layers
+take 70-84% of their attention values from layer 0, so two richer versions, at 19a's 45-minute recipe (12×512, v1
+tokenizer, FineWeb-Edu 0.7 / FineMath 0.3), against same-night reruns of 19a (its original scored 1.1732), two seeds
+each, run alternately on a nearly idle CPU:
+
+| Run | Value path | Weighted BPB | FineWeb-Edu | FineMath | Tokens | tok/s |
+|---|---|---:|---:|---:|---:|---:|
+| 33a / 33d | value residual (19a): own and layer 0's, λ and 1-λ, one λ per layer | 1.1701 / 1.1700 | 1.2002 / 1.2005 | 1.1000 / 1.0988 | 164-166M | 60.8-61.6k |
+| 33b / 33c | dense: own and every earlier layer's, learned per head | 1.1862 / 1.1866 | 1.2151 / 1.2160 | 1.1187 / 1.1178 | 131M | 48.3-48.8k |
+| 33e / 33f | free: own and layer 0's, two unconstrained weights per head | **1.1680 / 1.1682** | 1.1981 / 1.1987 | 1.0977 / 1.0970 | 163-166M | 60.2-61.3k |
+
+- **Dense loses (+0.016):** stacking and mixing every earlier layer's values costs 20% of throughput, hence 20% fewer
+  tokens. And it isn't using the extra paths: the learned weights on layers 1 to i-1 stay near zero (-0.11 to +0.0),
+  while the weight on layer 0 grows past 1 with depth (0.5 at layer 1, 1.9 at layers 10-11) next to an own weight of
+  0.35-0.84. Only layer 0 matters, and value residual's λ + (1-λ) = 1 forbids what the model wants there.
+- **Free gains 0.0020 on both seeds** (1.1680 / 1.1682 against 1.1701 / 1.1700) at the same speed, by dropping that
+  constraint and giving each head its own pair. The two seeds of each recipe agree to 0.0002 here, so the gain is
+  consistent, but it's a fifth of the usual 0.01 margin. The learned weights: layer 0's weight 0.1-0.9 in the first
+  layers and 1.2-2.9 in the last four, own 0.4-1.4.
+- Free value residual costs nothing (22 more scalars), so it's a candidate for the next base, not yet adopted.
+  MUDD's input-dependent weights would add the dense version's cost without, on this evidence, anything to use but
+  layer 0; the next cheap test there would be per-position weights on layer 0's values alone.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base

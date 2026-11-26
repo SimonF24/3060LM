@@ -36,6 +36,9 @@ class TransformerConfig:
     # Dense value residual: every later layer's values are a learned per-head mix of its own and every earlier layer's
     # values (starting as value_residual: half its own, half the first layer's); replaces value_residual
     dense_value_residual: bool = False
+    # Free value residual: values = a * own + b * first layer's, a and b learned per head and unconstrained (starting at
+    # 0.5 each, as value_residual); the dense version learned b > 1 in deep layers, which value_residual's a + b = 1 forbids
+    free_value_residual: bool = False
     # Weight sharing: layers[loop_start:loop_end] run num_loops times in a row
     loop_start: int = 0
     loop_end: int = 0
@@ -206,6 +209,11 @@ class TransformerBlock(nn.Module):
                 self.beta_proj = nn.Linear(config.model_dim, h, bias=False)
         if config.value_residual:
             self.value_mix = nn.Parameter(torch.tensor(0.5))
+        if config.free_value_residual and layer > 0:
+            if self.recurrent or config.value_residual or config.dense_value_residual:
+                raise ValueError("free_value_residual replaces value_residual and needs attention layers")
+            self.value_own = nn.Parameter(torch.full((config.num_kv_heads,), 0.5))
+            self.value_first = nn.Parameter(torch.full((config.num_kv_heads,), 0.5))
         if config.dense_value_residual and layer > 0:
             if self.recurrent or config.value_residual:
                 raise ValueError("dense_value_residual replaces value_residual and needs attention layers")
@@ -290,6 +298,8 @@ class TransformerBlock(nn.Module):
             v_first, v = values + [v], mixed
         elif v_first is None:
             v_first = v
+        elif self.config.free_value_residual:
+            v = self.value_own.view(1, -1, 1, 1).to(v.dtype) * v + self.value_first.view(1, -1, 1, 1).to(v.dtype) * v_first
         elif self.config.value_residual:
             v = self.value_mix * v + (1 - self.value_mix) * v_first
         if self.config.qk_norm:
