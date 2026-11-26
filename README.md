@@ -24,10 +24,11 @@ change against it. Every run, including the ones that didn't help, is in [RESULT
 
 ## Results
 
-**The current model is rl-vote-r2-50-v3** (`training_runs/current/final.pt`), an 84M-parameter model: GSM8K 40.7% and SVAMP 57.2% (held out, never trained on), solving problems by writing Python that the tool runs.
-On TriviaQA it searches Wikipedia and answers 8.1% correctly, 3.9% wrongly, and says "I don't know" to the rest, so
-it's right 68% of the time when it answers. With a
-majority vote over 16 samples, an earlier model reaches 46.8% on GSM8K (reported separately: it's test-time compute).
+**The current model is rl-vote-r2-50-v3** (`training_runs/current/final.pt`), an 84M-parameter model. It solves
+grade-school math by writing Python that a sandboxed tool runs: GSM8K 40.7%, and 57.2% on SVAMP, which it never trains
+on. For factual questions it searches Wikipedia and is trained to say "I don't know" when unsure: on TriviaQA it
+answers 8.1% correctly and 3.9% wrongly, so it's right 68% of the time it answers. A majority vote over 16 samples
+reaches 46.8% on GSM8K (an earlier model, reported separately since it's test-time compute).
 
 | | Model 1 (rl-curriculum) | Model 2 (rl-abstain) | Model 3 (rl-abstain-v3) | Model 3, short recipe (rl-abstain-self-v3) | **Model 3, short recipe + 2 vote rounds (rl-vote-r2-50-v3)** |
 |---|---:|---:|---:|---:|---:|
@@ -85,6 +86,12 @@ evaluation and profiling.
 - **A better base for the third model:** a tokenizer retrained with code (14% fewer tokens on Python), ClimbMix and
   Python in the mix, and task-like data in the last 20% of pretraining (mid-training). Math stayed level, factual QA
   improved at every stage, and post-training took 2.6 h less.
+- **Short RL, SFT before RL.** Math RL's gain comes in its first 50 steps, and SFT applied after RL undoes most of it
+  (GSM8K 41.2% to 35.3% after the abstention SFT, recovered by more RL). Ordering every SFT before an RL stage and
+  stopping RL early cut post-training from 21.4 h to 17.5 h with the same results.
+- **Majority-vote distillation.** The model samples 8 replies to 16k training questions, and an SFT on replies that
+  agree with the majority answer (no gold answers used), followed by RL, beats the same RL without it by 1.7 GSM8K
+  points; a second round adds 3.6 points of SVAMP and the best factual QA so far.
 
 ### What didn't
 
@@ -101,6 +108,12 @@ evaluation and profiling.
   small learning rate, and only the separate abstention SFT moved the model far enough.
 - **More RL or more data for math:** RL's GSM8K gain comes in the first 50 steps; 400 steps, a 3x larger problem pool,
   code output prediction as a second task, and 2.5 h more TinyGSM SFT all tied.
+- **RL for reading:** rewarding correct answers on passages that contain them only moved how often the model answers.
+  At -1 for a wrong answer it answers less at higher precision; at -0.5, TriviaQA correct nearly doubles (14.8%) but
+  so do wrong answers (14.7%). Every variant sits on one risk-coverage curve, so reading skill itself didn't change.
+- **Richer cross-layer value paths:** mixing every earlier layer's attention values is 20% slower and the model uses
+  only layer 0's; unconstraining value residual's two weights per head gains 0.002 BPB at no cost (below the margin,
+  a candidate for the next base).
 
 ### How experiments are judged
 
