@@ -1120,6 +1120,38 @@ the same replay (TinyGSM 50k, 20k smol-smoltalk) and settings (lr 1e-4, 30 warmu
   points (less math replay than sft-v3), which RL has recovered in every chain so far.
 - Next: the full chain with ours after sft-v3 (relabel with it, abstention SFT, 150 RL steps, two vote rounds).
 
+## The current recipe with the reading SFT (`sft-readpilot-v3` → … → `rl-vote-read-r2-50-v3`)
+
+sft-v3, then the reading SFT (sft-readpilot-v3), then the current recipe from it: relabelling with its own answers
+(relabel-readv3, 2.5 h: slowed by another session's 8 CPU runs), the abstention SFT, 150 RL steps
+(rl-abstain-read-v3), and the two vote rounds (rl-vote-read-r1-v3 at 100 RL steps, rl-vote-read-r2-50-v3 at 50).
+
+| | rl-abstain-self-v3 | rl-vote-r2-50-v3 (current) | rl-abstain-read-v3 | rl-vote-read-r1-v3 | rl-vote-read-r2-50-v3 |
+|---|---:|---:|---:|---:|---:|
+| GSM8K | 38.9% | **40.7%** | 38.4% | 39.7% | 40.3% |
+| SVAMP | 54.3% | 57.2% | **57.7%** | 56.6% | 53.9% |
+| TriviaQA: correct / abstain / wrong | 7.5 / 88.5 / 4.0 | 8.1 / 88.0 / 3.9 | **10.9** / 83.8 / 5.2 | 10.2 / 85.2 / 4.5 | 10.2 / 85.5 / 4.3 |
+| TriviaQA score (precision) | +0.036 (65%) | +0.043 (68%) | +0.057 (68%) | +0.058 (69%) | **+0.059 (70%)** |
+| NQ: correct / wrong (score) | 1.1 / 1.9 (-0.008) | 1.1 / 1.9 (-0.008) | 2.1 / 2.7 (-0.007) | 1.8 / 2.1 (-0.003) | 1.8 / 2.1 (-0.003) |
+| Reading, retrieved: correct / wrong | 7.3 / 1.3 | 8.1 / 1.4 | **11.9** / 2.1 | 10.5 / 2.4 | 10.4 / 2.4 |
+| Reading, paragraph handed: correct / abstain / wrong | 23.8 / 60.9 / 15.3 | 21.5 / 65.5 / 13.0 | 12.0 / 81.8 / 6.2 | 11.6 / 82.8 / 5.7 | 10.6 / 83.9 / 5.5 |
+| HumanEval / MBPP | 4.9 / 4.4 | 5.5 / 3.8 | 4.3 / 4.4 | 5.5 / 4.4 | 6.1 / 4.4 |
+| Chat val loss | 1.6061 | 1.5862 | 1.6095 | 1.5958 | 1.5894 |
+| Post-training time (budget.py) | 17.5 h | 20.2 h | 19.5 h | 20.7 h | 21.6 h |
+
+- The reading gain survives the whole chain on the open-QA evals: TriviaQA 10.2-10.9% correct against 7.5-8.1% at the
+  same or better precision, the best TriviaQA scores so far (+0.057 to +0.059 against +0.043), NQ the least negative,
+  and retrieved reading 10.4-11.9% correct against 7.3-8.1%.
+- The SQuAD check with the paragraph handed goes the other way: the model abstains on 82-84% of it (against 61-66%),
+  so it gets half as many right (10.6-12.0% against 21.5-23.8%) and fewer wrong; its precision rises a little
+  (66% against 62%). The reading data's abstaining examples (real searches without the answer) teach more caution, and
+  SQuAD's own-paragraph setup, the one check not like the open evals, pays for it.
+- Math follows the earlier pattern: the vote rounds add GSM8K (38.4, 39.7, 40.3%) and cost SVAMP at the end (57.7,
+  56.6, 53.9%). Against the current model, the final checkpoint is level on GSM8K (40.3 vs 40.7) and 3.3 points lower
+  on SVAMP (about two standard errors); after one vote round it's 1.0 and 0.6 lower, within noise.
+- rl-vote-read-r1-v3 (20.7 h) is the balanced candidate: within noise of the current model on math, +2.1 TriviaQA
+  correct, score +0.058 against +0.043, NQ and retrieved reading better, the handed-paragraph check worse.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
