@@ -374,6 +374,25 @@ def evaluate_reading(model, tokenizer, which: str = "squad", limit: int = 2000, 
                          for i, r, o in list(zip(items, replies, outcomes))[:5]]}
 
 
+def build_reading_more(skip: int = 20_000):
+    """
+    Writes data/qa/reading-pilot.jsonl ({"messages": [...]}) for prepare_sft.py --messages: the search demonstrations
+    (build_demos) after the first `skip` of each dataset, which sft-v3 used: every one that answers from results
+    containing an accepted answer, and as many abstaining ones (fewer when the dataset runs out).
+    """
+    ABSTAIN_END = f"#### {ABSTAIN}"
+    with open(DEMOS / "reading-pilot.jsonl", "w") as out:
+        for name in ["triviaqa", "nq"]:
+            with open(DEMOS / f"demos_{name}.jsonl") as f:
+                rows = [json.loads(line) for line in f][skip:]
+            answering = [r for r in rows if not r["reply"].endswith(ABSTAIN_END)]
+            abstaining = [r for r in rows if r["reply"].endswith(ABSTAIN_END)][:len(answering)]
+            for r in answering + abstaining:
+                out.write(json.dumps({"messages": [{"role": "user", "content": r["question"]},
+                                                   {"role": "assistant", "content": r["reply"]}]}) + "\n")
+            print(f"{name}: {len(answering):,} answering, {len(abstaining):,} abstaining", flush=True)
+
+
 def recall(limit: int):
     """How often an accepted answer appears in BM25's top k passages, searching with the question."""
     from search import Searcher, format_results
@@ -395,6 +414,8 @@ if __name__ == "__main__":
         recall(int(args.get("limit", 2000)))
     if "demos" in args:
         build_demos()
+    if "reading_more" in args:  # the extra reading SFT's data, from the search demonstrations sft-v3 didn't use
+        build_reading_more()
     if "reading" in args:
         build_reading()
     if "restate" in args:
