@@ -1156,6 +1156,29 @@ sft-v3, then the reading SFT (sft-readpilot-v3), then the current recipe from it
 - rl-vote-read-r1-v3 (20.7 h) is the balanced candidate: within noise of the current model on math, +2.1 TriviaQA
   correct, score +0.058 against +0.043, NQ and retrieved reading better, the handed-paragraph check worse.
 
+## Mixture-of-experts throughput check
+
+`moe_experts` / `moe_top_k` (model.py) replace each MLP with top-k routed ReLU² experts whose hidden size makes a
+token's active compute equal to the dense MLP's, both expert matmuls as one `torch._grouped_mm` each (checked against
+a per-token loop to bf16 precision). The backlog's first step: throughput only, 5-minute runs of 19a's 12×512 recipe,
+stopping if MoE loses more than about 15%.
+
+| MLP | Parameters | tok/s | Peak memory |
+|---|---:|---:|---:|
+| dense (hidden 1,536) | 48.2M | 58.0k | 6.6 GB |
+| 8 experts, top 2 (hidden 384 each) | 67.2M | 32.2k (-44%) | 7.1 GB |
+| 4 experts, top 1 (hidden 384 each, the dense model's parameters) | 48.3M | 36.8k (-37%) | 6.5 GB |
+| 16 experts, top 2 (hidden 192 each) | 67.2M | 31.4k (-46%) | 7.0 GB |
+
+- MoE runs at 54-63% of the dense model's speed, far past the 15% line, so it stops here. Even 4 experts at top 1,
+  with exactly the dense model's parameters, loses 37%: the cost is routing (softmax, top-k, a sort, gathering and
+  scattering every token) and expert matmuls too small to use the tensor cores well, not the extra parameters.
+- The comparison flatters MoE slightly: expert weights are 3-D, so AdamW trains them instead of Muon (Muon's cost
+  moves off the MLPs), and there's no load-balancing loss. The machine had other CPU jobs (load about 7) throughout.
+- At this scale and on this GPU, a 40% throughput loss would have to be bought back by quality per token, and
+  published MoE gains at small scale (1.5-2x compute efficiency at best) don't reach that once the routing overhead
+  is this large. Closed.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
