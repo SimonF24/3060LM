@@ -1086,6 +1086,40 @@ each, run alternately on a nearly idle CPU:
   (or a 3-hour check); dynamic may add a little on top. On this evidence MUDD's full version would pay the dense
   version's cost for paths the model doesn't use.
 
+## Reading SFT pilots: our search data vs MRQA (`sft-readpilot-v3`, `sft-readmrqa-v3`)
+
+Reading RL only moved the answering threshold, so more reading data in SFT, before any RL. Two pilots from sft-v3 with
+the same replay (TinyGSM 50k, 20k smol-smoltalk) and settings (lr 1e-4, 30 warmup steps, one epoch), against sft-v3:
+
+- **Ours (`sft-readpilot-v3`, 1,424 steps, 58 min):** the 115,416 search demonstrations from `qa.py --demos` that no
+  SFT had used (TriviaQA/NQ training questions after the first 20k of each): 59,907 answering from real BM25 results
+  that contain an accepted answer (copied as written there), 55,509 abstaining where none appears. Labels by string
+  match.
+- **MRQA (`sft-readmrqa-v3`, 1,003 steps, 43 min; `mrqa_reading.py`):** 115,000 from MRQA's NewsQA, TriviaQA-web,
+  SearchQA, HotpotQA and NQ training sets (SQuAD left out, all of it is in SFT), 12k answering and 11k abstaining per
+  set: the passage holding an annotated answer among two from its context, or three passages without one;
+  decontaminated against the TriviaQA/NQ evals (847 dropped).
+
+| | sft-v3 | sft-readpilot-v3 (ours) | sft-readmrqa-v3 (MRQA) |
+|---|---:|---:|---:|
+| Reading, retrieved: correct / abstain / wrong | 17.1 / 68.3 / 14.6 | **22.5** / 63.7 / 13.7 | 16.5 / 72.4 / **11.1** |
+| Precision, retrieved | 54% | **62%** | 60% |
+| TriviaQA: correct / abstain / wrong (score) | 14.6 / 68.1 / 17.3 (-0.027) | **17.2** / 67.3 / 15.4 (**+0.018**) | 13.4 / 74.8 / **11.9** (+0.015) |
+| NQ: correct / wrong (score) | 3.5 / 15.9 (-0.124) | **5.8** / 14.2 (**-0.084**) | 3.8 / 12.9 (-0.091) |
+| Reading, paragraph handed: correct / abstain / wrong | 39.4 / 7.1 / 53.5 | 22.4 / 52.3 / 25.2 | 20.5 / 61.3 / 18.1 |
+| GSM8K / SVAMP | 34.6 / 54.0 | 31.1 / 53.7 | 33.0 / 53.5 |
+| Chat val loss | 1.5796 | 1.5783 | 1.5727 |
+
+- Both make reading better rather than only more frequent: on real search results each is more precise than sft-v3
+  (62% and 60% against 54%), and ours is right more often and wrong less often at once (22.5 / 13.7 against
+  17.1 / 14.6), which RL never managed. The open evals agree: TriviaQA +2.6 correct and -1.9 wrong, NQ +2.3 / -1.7.
+- Ours wins on what's correct (TriviaQA 17.2% against 13.4%, NQ 5.8% against 3.8%) at about the same precision; MRQA
+  abstains more. Its data is cleaner, but ours matches the evals' own setting: the same Wikipedia passages, the same
+  BM25 search, the same kind of questions. MRQA's web and news passages and multi-hop questions are further from it.
+- Both cost the handed-paragraph SQuAD check (more abstaining, from the abstaining demonstrations) and 1.6-3.5 GSM8K
+  points (less math replay than sft-v3), which RL has recovered in every chain so far.
+- Next: the full chain with ours after sft-v3 (relabel with it, abstention SFT, 150 RL steps, two vote rounds).
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base

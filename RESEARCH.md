@@ -70,7 +70,7 @@ seed before it's accepted.
    SFT on majority-agreeing samples tried (sft-vote50-v3, RESULTS.md): GSM8K -2.5 at either threshold, so not as a
    final SFT, but followed by 100 RL steps it gives GSM8K 40.7% against 39.0% for the step-matched control (rl-vote50-v3).
    Untried: a second round (vote again from rl-vote50-v3), and RL with agreement with the majority as the reward.
-2. **More reading data.** 87,599 SQuAD questions give 37-39% extraction from a handed paragraph. The MRQA collection
+2. **More reading data.** Piloted (RESULTS.md): 115k unused search demonstrations of our own beat 115k from MRQA, and both improve retrieved reading precision (62% / 60% vs 54%); the full chain with ours is running. Original note: 87,599 SQuAD questions give 37-39% extraction from a handed paragraph. The MRQA collection
    (NewsQA, TriviaQA and NQ with evidence, HotpotQA, SearchQA) is several times larger, and cloze questions made from
    the 21M Wikipedia passages on disk (hide an entity, ask for it) are unlimited and need no teacher. Also score
    reading with normalized F1, since exact match counts near misses as wrong.
