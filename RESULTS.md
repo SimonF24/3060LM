@@ -1083,7 +1083,11 @@ each, run alternately on a nearly idle CPU:
   the other pairs was luck and the margins here are within noise of each other; only "free and dynamic both beat
   value residual, by 0.002-0.003" holds up across all four runs.
 - Neither clears the 0.01 margin. Free value residual is the zero-cost change and the one to carry into the next base
-  (or a 3-hour check); dynamic may add a little on top. On this evidence MUDD's full version would pay the dense
+  (or a 3-hour check); dynamic may add a little on top.
+- **3-hour check (34a):** free value residual on the 16×640 3-hour recipe, seed 1337, scores 1.1027 against 1.1041 for
+  the same recipe and seed (28b) and 1.1007 at seed 1338 (30d): 0.0014 better than its paired run, 0.0003 worse than
+  the two runs' average, with 1-7% fewer tokens (33.9k tok/s on a busier machine, against 34.5k and 36.3k). The
+  45-minute gain doesn't show at 3 hours beyond seed noise (0.0034 here), so it's not worth a change to the recipe. On this evidence MUDD's full version would pay the dense
   version's cost for paths the model doesn't use.
 
 ## Reading SFT pilots: our search data vs MRQA (`sft-readpilot-v3`, `sft-readmrqa-v3`)
