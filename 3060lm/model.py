@@ -28,6 +28,11 @@ class TransformerConfig:
     tie_embeddings: bool = True # share weights between the token embedding and the output vocab projection
     activation: str = "swiglu" # "swiglu", or "relu2", which drops the gate matrix and squares a ReLU
     mlp_dim: int = 0 # hidden dimension of the MLP, 0 means the default rounding of 8/3 * model_dim
+    # Mixture of experts in place of each MLP (ReLU² only): moe_experts experts of hidden size mlp hidden * top_k /
+    # experts, so each token's active compute matches the dense MLP; a linear router picks moe_top_k per token
+    # (softmax weights renormalized over the chosen), and torch._grouped_mm runs every expert in one kernel
+    moe_experts: int = 0
+    moe_top_k: int = 2
     embed_dim: int = 0 # if > 0 and < model_dim, factorize the embedding and output head through this dimension
     logit_softcap: float = 0.0 # if > 0, smoothly limit logits to +/- this value with a tanh
     bigram_rows: int = 0 # if > 0, add a zero-initialized embedding of the hashed (previous, current) token pair
@@ -250,8 +255,16 @@ class TransformerBlock(nn.Module):
         expanded_dim = math.ceil(expanded_dim / 256) * 256 # round up to nearest multiple of 256
         if config.mlp_dim > 0:
             expanded_dim = config.mlp_dim
-        self.mlp_expand = nn.Linear(config.model_dim, expanded_dim, bias=False)
-        self.mlp_contract = nn.Linear(expanded_dim, config.model_dim, bias=False)
+        if config.moe_experts:
+            if config.activation != "relu2":
+                raise ValueError("moe_experts supports the ReLU² MLP only")
+            e, hidden = config.moe_experts, expanded_dim * config.moe_top_k // config.moe_experts
+            self.router = nn.Linear(config.model_dim, e, bias=False)
+            self.expert_in = nn.Parameter(torch.randn(e, config.model_dim, hidden) * 0.02)
+            self.expert_out = nn.Parameter(torch.randn(e, hidden, config.model_dim) * 0.02 / math.sqrt(2 * config.num_layers))
+        else:
+            self.mlp_expand = nn.Linear(config.model_dim, expanded_dim, bias=False)
+            self.mlp_contract = nn.Linear(expanded_dim, config.model_dim, bias=False)
         if config.activation == "swiglu":
             self.glu_gate = nn.Linear(config.model_dim, expanded_dim, bias=False)
         
@@ -341,7 +354,9 @@ class TransformerBlock(nn.Module):
         # Apply second RMSNorm pre-norm
         x = self.mlp_prenorm(x)
         # Apply SwiGLU MLP and activation
-        if self.config.activation == "swiglu":
+        if self.config.moe_experts:
+            x = self.moe(x)
+        elif self.config.activation == "swiglu":
             x = self.mlp_contract(self.mlp_expand(x) * F.silu(self.glu_gate(x)))
         else:
             x = self.mlp_contract(F.relu(self.mlp_expand(x)) ** 2)
@@ -349,8 +364,27 @@ class TransformerBlock(nn.Module):
         x = x + x_orig
         return x, v_first
 
+    def moe(self, x: torch.Tensor) -> torch.Tensor:
+        """Top-k routed ReLU² experts: tokens sorted by expert, both matmuls as grouped GEMMs, outputs weighted back."""
+        shape, k = x.shape, self.config.moe_top_k
+        x = x.reshape(-1, shape[-1])
+        probs = F.softmax(self.router(x).float(), dim=-1)
+        weight, expert = probs.topk(k, dim=-1)
+        weight = weight / weight.sum(-1, keepdim=True)
+        expert, order = expert.flatten().sort(stable=True)
+        token = order // k
+        counts = torch.bincount(expert, minlength=self.config.moe_experts)
+        offsets = counts.cumsum(0).to(torch.int32)
+        dtype = x.dtype if x.dtype == torch.bfloat16 else torch.bfloat16
+        h = torch._grouped_mm(x[token].to(dtype), self.expert_in.to(dtype), offs=offsets)
+        y = torch._grouped_mm((F.relu(h) ** 2).to(dtype), self.expert_out.to(dtype), offs=offsets)  # autocast runs pow in fp32
+        y = y * weight.flatten()[order].unsqueeze(-1).to(y.dtype)
+        return torch.zeros_like(x, dtype=y.dtype).index_add_(0, token, y).to(x.dtype).reshape(shape)
+
     def mlp(self, x: torch.Tensor) -> torch.Tensor:
         h = self.mlp_prenorm(x)
+        if self.config.moe_experts:
+            return x + self.moe(h)
         if self.config.activation == "swiglu":
             return x + self.mlp_contract(self.mlp_expand(h) * F.silu(self.glu_gate(h)))
         return x + self.mlp_contract(F.relu(self.mlp_expand(h)) ** 2)

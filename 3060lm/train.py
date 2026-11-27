@@ -59,6 +59,8 @@ class Config:
     value_residual: bool = False
     dense_value_residual: bool = False
     free_value_residual: bool = False
+    moe_experts: int = 0
+    moe_top_k: int = 2
     dynamic_value_residual: bool = False
     tokenizer: str = "tokenizer/stem32k.json"  # the one data_dir was tokenized with; stored in the model's config
     mixer: str = "attention"  # or "recurrent" or "deltanet" (model.py)
@@ -364,6 +366,7 @@ def main():
                                   logit_softcap=cfg.logit_softcap, embed_skip=cfg.embed_skip, value_residual=cfg.value_residual,
                                   dense_value_residual=cfg.dense_value_residual, free_value_residual=cfg.free_value_residual,
                                   dynamic_value_residual=cfg.dynamic_value_residual,
+                                  moe_experts=cfg.moe_experts, moe_top_k=cfg.moe_top_k,
                                   bigram_rows=cfg.bigram_rows, mixer=cfg.mixer, attention_layers=cfg.attention_layers,
                                   tokenizer=cfg.tokenizer)
     model = Transformer(model_cfg).cuda()
