@@ -24,7 +24,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from chat import evaluate_math, model_tokenizer
 from qa import evaluate_qa
-from model import Transformer, TransformerConfig, cap_gpu_memory
+from model import Transformer, TransformerConfig, block_ids, cap_gpu_memory
 from train import build_optimizers, parse_args, process_age_s
 
 ROOT = Path(__file__).parent.parent
@@ -49,6 +49,9 @@ class SFTConfig:
     log_every: int = 50
     eval_every: int = 1000  # steps between val loss evals
     benchmarks: str = "gsm8k,svamp"  # scored at the end, with the tools; triviaqa and nq are qa.py's QA evals
+    # Prefix-LM attention: tokens outside the assistant's replies (prompts, tool output) attend in both directions within
+    # each contiguous span; stored in the model's config, so generation does the same (model.py bidirectional_prompt)
+    bidirectional_prompt: bool = False
     benchmark_limit: int = 0  # problems per benchmark; 0 scores them all
     ckpt_every_min: float = 30.0  # saves training_runs/<name>/latest.pt this often
     resume: bool = False  # continue from training_runs/<name>/latest.pt
@@ -63,8 +66,11 @@ def val_loss(model, ids: np.ndarray, mask: np.ndarray, batch_size: int) -> float
     for b in range(0, len(ids), batch_size):
         x = torch.from_numpy(ids[b:b + batch_size].astype(np.int64)).cuda()
         m = torch.from_numpy(mask[b:b + batch_size, 1:].astype(np.float32)).cuda()
+        blocks = None
+        if model.config.bidirectional_prompt:
+            blocks = block_ids(torch.from_numpy(mask[b:b + batch_size, :-1].astype(np.int64)).cuda())
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            logits = model(x[:, :-1])
+            logits = model(x[:, :-1], blocks=blocks)
         loss = F.cross_entropy(logits.float().flatten(0, 1), x[:, 1:].flatten(), reduction="none")
         total += (loss * m.flatten()).sum().item()
         count += m.sum().item()
@@ -89,6 +95,8 @@ def main():
     ckpt = torch.load(cfg.init, map_location="cuda")
     model_config = {k: v for k, v in ckpt["model_config"].items() if k != "head_dim"}
     model_config["max_seq_len"] = seq_len  # RoPE tables aren't saved, so they're rebuilt at the new length
+    if cfg.bidirectional_prompt:
+        model_config["bidirectional_prompt"] = True
     model_cfg = TransformerConfig(**model_config)
     model = Transformer(model_cfg).cuda()
     model.load_state_dict(ckpt["model"])
@@ -134,8 +142,11 @@ def main():
             rows = np.sort(step_rows[micro * cfg.batch_size:(micro + 1) * cfg.batch_size])
             x = torch.from_numpy(train_ids[rows].astype(np.int64)).pin_memory().cuda(non_blocking=True)
             m = torch.from_numpy(train_mask[rows, 1:].astype(np.float32)).pin_memory().cuda(non_blocking=True)
+            blocks = None
+            if model_cfg.bidirectional_prompt:  # the inputs' own mask: which tokens the assistant writes
+                blocks = block_ids(torch.from_numpy(train_mask[rows, :-1].astype(np.int64)).cuda())
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                logits = train_model(x[:, :-1])
+                logits = train_model(x[:, :-1], blocks=blocks)
             loss = F.cross_entropy(logits.float().flatten(0, 1), x[:, 1:].flatten(), reduction="none")
             loss = (loss * m.flatten()).sum() / n_trained
             loss.backward()

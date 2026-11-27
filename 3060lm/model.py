@@ -32,6 +32,10 @@ class TransformerConfig:
     # experts, so each token's active compute matches the dense MLP; a linear router picks moe_top_k per token
     # (softmax weights renormalized over the chosen), and torch._grouped_mm runs every expert in one kernel
     moe_experts: int = 0
+    # Prefix-LM attention for tokens the model doesn't write (prompts, tool output): within each such contiguous span,
+    # tokens attend in both directions; everything else stays causal. Set by SFT --bidirectional_prompt; generation then
+    # runs without the cache so every span is re-read whole (chat.generate)
+    bidirectional_prompt: bool = False
     moe_top_k: int = 2
     embed_dim: int = 0 # if > 0 and < model_dim, factorize the embedding and output head through this dimension
     logit_softcap: float = 0.0 # if > 0, smoothly limit logits to +/- this value with a tanh
@@ -66,6 +70,22 @@ class TransformerConfig:
         if self.num_heads % self.num_kv_heads != 0:
             raise ValueError(f"num_kv_heads ({self.num_kv_heads}) must divide num_heads ({self.num_heads})")
     
+
+def block_ids(written: torch.Tensor) -> torch.Tensor:
+    """(batch, seq) ids of the contiguous spans of tokens the model doesn't write (written == 0), 1, 2, ... per row, and 0
+    for written tokens: the bidirectional blocks of a prefix-LM mask."""
+    untrained = written == 0
+    starts = untrained & F.pad(~untrained[:, :-1], (1, 0), value=True)
+    return starts.long().cumsum(1) * untrained
+
+
+def prefix_mask(blocks: torch.Tensor) -> torch.Tensor:
+    """(batch, 1, seq, seq) attention mask: causal, plus every pair of tokens in the same block."""
+    t = blocks.size(1)
+    causal = torch.ones(t, t, dtype=torch.bool, device=blocks.device).tril()
+    same = (blocks[:, :, None] == blocks[:, None, :]) & (blocks[:, :, None] > 0)
+    return (causal | same).unsqueeze(1)
+
 
 class KVCache:
     """
@@ -287,7 +307,7 @@ class TransformerBlock(nn.Module):
         
     def forward(self, x: torch.Tensor, rope_cos: torch.Tensor, rope_sin: torch.Tensor,
                 v_first: torch.Tensor | None = None, cache: KVCache | None = None,
-                slot: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
+                slot: int = 0, attn_mask: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:
         batch_size, seq_len, model_dim = x.size()
         # Save the original input for residual connection
         x_orig = x
@@ -341,6 +361,8 @@ class TransformerBlock(nn.Module):
         # Perform causal multi-head attention
         if cache is not None:
             attn_out = F.scaled_dot_product_attention(q, k, v, attn_mask=cache.mask)
+        elif attn_mask is not None:  # prefix-LM blocks (bidirectional_prompt)
+            attn_out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, dropout_p=self.config.dropout)
         else:
             attn_out = F.scaled_dot_product_attention(q, k, v, dropout_p=self.config.dropout, is_causal=True)
         # Reshape to (batch_size, seq_len, num_heads, head_dim) then (batch_size, seq_len, model_dim)
@@ -530,7 +552,8 @@ class Transformer(nn.Module):
 
     def forward(self, input_tokens: torch.Tensor, return_hidden: bool = False, cache: KVCache | None = None,
                 positions: torch.Tensor | None = None, select: torch.Tensor | None = None,
-                used: int | None = None, lengths: torch.Tensor | None = None) -> torch.Tensor:
+                used: int | None = None, lengths: torch.Tensor | None = None,
+                blocks: torch.Tensor | None = None) -> torch.Tensor:
         """
         With a cache, positions (batch, seq_len) gives each token's position (below max_seq_len), and the keys and
         values are added to the cache (recurrent layers update their state); used and lengths are passed to
@@ -559,11 +582,13 @@ class Transformer(nn.Module):
         if c.num_loops > 1:
             layers = layers[:c.loop_start] + layers[c.loop_start:c.loop_end] * c.num_loops + layers[c.loop_end:]
         embedded = x
+        # blocks (batch, seq_len): block_ids of the tokens, for prefix-LM attention (uncached passes only)
+        attn_mask = prefix_mask(blocks) if blocks is not None and cache is None else None
         v_first = None
         for i, layer in enumerate(layers):
             if c.embed_skip:
                 x = x + self.embed_skip[i] * embedded
-            x, v_first = layer(x, rope_cos, rope_sin, v_first if i > 0 else None, cache, i)
+            x, v_first = layer(x, rope_cos, rope_sin, v_first if i > 0 else None, cache, i, attn_mask)
         if select is not None:
             x = x[torch.arange(x.size(0), device=x.device), select].unsqueeze(1)
         x = self.vocab_prenorm(x)

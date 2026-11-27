@@ -357,16 +357,20 @@ def evaluate_reading(model, tokenizer, which: str = "squad", limit: int = 2000, 
                 results = search_tool(query)
                 if find_answer(results, answers):
                     items.append({"question": q, "answers": answers, "prefix": f'>>> search("{query}")\n{results}'})
-    prompts = []
+    prompts, written = [], []
     for item in items:  # tokenized piece by piece, as training and generation tokenize tool calls and output
         ids = prompt_ids(tokenizer, [{"role": "user", "content": item["question"]}])
-        for piece, _ in segments(item["prefix"]):
-            ids += tokenizer.encode(piece).ids if piece else []
+        flags = [0] * len(ids)
+        for piece, trained in segments(item["prefix"]):
+            piece_ids = tokenizer.encode(piece).ids if piece else []
+            ids += piece_ids
+            flags += [trained] * len(piece_ids)  # the search call is the model's, the results aren't
         prompts.append(ids)
+        written.append(flags)
     if fit:
         kept = [j for j, p in enumerate(prompts) if len(p) + 32 <= fit]
-        items, prompts = [items[j] for j in kept], [prompts[j] for j in kept]
-    replies = [tokenizer.decode(r) for r in generate(model, prompts, 32, tokenizer=tokenizer)]
+        items, prompts, written = [items[j] for j in kept], [prompts[j] for j in kept], [written[j] for j in kept]
+    replies = [tokenizer.decode(r) for r in generate(model, prompts, 32, tokenizer=tokenizer, prompt_written=written)]
     outcomes = [grade(r, item["answers"]) for r, item in zip(replies, items)]
     n = len(items)
     return {**{k: round(outcomes.count(k) / n, 4) for k in REWARDS}, "n": n,

@@ -225,7 +225,7 @@ def _sample(logits: torch.Tensor, temperature: float, top_k: int) -> list[int]:
 @torch.no_grad()
 def generate(model, prompts: list[list[int]], max_new_tokens: int, temperature: float = 0.0,
              top_k: int = 50, batch_size: int = 64, tokenizer=None, cache: bool = True,
-             details: bool = False) -> list:
+             details: bool = False, prompt_written: list[list[int]] | None = None) -> list:
     """
     Generates a reply of up to max_new_tokens sampled tokens for each prompt, stopping at <|im_end|>. With a
     tokenizer, tool calls are answered, with the output fed in one token per step: when a reply ends with
@@ -243,15 +243,26 @@ def generate(model, prompts: list[list[int]], max_new_tokens: int, temperature: 
     max_len = model.config.max_seq_len
     outputs = [None] * len(prompts)
     order = sorted(range(len(prompts)), key=lambda i: len(prompts[i]))
-    if not cache:
+    # A model with prefix-LM attention re-reads each prompt and tool output whole, so it runs without the cache. Which
+    # prompt tokens the model wrote (prompt_written, 1 per token; a search call placed in the prompt, say) keeps the
+    # spans as training saw them; by default the whole prompt is one span
+    bidirectional = getattr(model.config, "bidirectional_prompt", False)
+    from model import block_ids
+    if not cache or bidirectional:
+        written = prompt_written or [[0] * len(p) for p in prompts]
         for b in range(0, len(order), batch_size):
             active = [_Reply(i, prompts[i][-(max_len - 1):]) for i in order[b:b + batch_size]]
             while active:
                 x = torch.full((len(active), max(len(r.seq) for r in active)), PAD, dtype=torch.long)
+                w = torch.ones_like(x)  # padding counts as written, so it joins no span
                 for j, r in enumerate(active):
                     x[j, :len(r.seq)] = torch.tensor(r.seq)
+                    head = written[r.index][-(max_len - 1):]
+                    w[j, :len(head)] = torch.tensor(head)
+                    w[j, len(head):len(r.seq)] = torch.tensor(r.chosen) if r.chosen else w[j, len(head):len(r.seq)]
+                blocks = block_ids(w.cuda()) if bidirectional else None
                 with torch.autocast("cuda", dtype=torch.bfloat16):
-                    logits = model(x.cuda())
+                    logits = model(x.cuda(), blocks=blocks)
                 last = torch.tensor([len(r.seq) - 1 for r in active], device="cuda")
                 next_ids = _sample(logits[torch.arange(len(active), device="cuda"), last].float(), temperature, top_k)
                 still = []
