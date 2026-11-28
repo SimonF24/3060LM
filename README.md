@@ -312,8 +312,11 @@ The original arXiv/PubMed pipeline (EDA notebook, preprocessing, tokenizer, data
     40.7% (1.7 points over the same RL without it), SVAMP 57.2%, TriviaQA 8.1% correct at 68% precision, in 20.2 h.
 11. ~~**More reading data**~~: a reading SFT on 115k unused search demonstrations (they beat MRQA's) before the rest of
     post-training: TriviaQA 10.2% correct at 69% precision (score +0.058, from +0.043), math within noise, in 20.7 h.
-12. **Next:** the cross-layer and MoE speedrun ideas; more reading data of the same kind (it held up through the
-    whole chain). The steps are in [RESEARCH.md](RESEARCH.md#backlog).
+12. ~~**Last practical ideas**~~: free and dynamic value residual (within noise at 3 hours), mixture-of-experts MLPs
+    (37-46% slower here), bidirectional prompt attention in SFT (worse on a causally pretrained base). rl-vote-read-r1-v3
+    is the final model for the time-limited setting.
+13. **Next: research questions** ([RESEARCH.md](RESEARCH.md#backlog)), starting with better querying: how much of
+    factual QA is lost to searches that don't find the answer, and whether the model can learn to search better.
 
 ## System Specs
 
