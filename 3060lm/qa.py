@@ -422,19 +422,46 @@ def list_demo(question: str, answers: list[str]) -> str:
     return f"{head}#### {ABSTAIN}"
 
 
-def _list_demos(job: tuple[str, int, int]) -> list[dict]:
-    name, start, stop = job
-    return [{"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": list_demo(q, answers)}]}
+def list_demo_v2(question: str, answers: list[str]) -> str:
+    """
+    Open, read, decide: always open a result first, the first whose snippet shows an accepted answer or else the top
+    one; answer if its passage holds one; otherwise open the next result in order and answer from it if it does;
+    otherwise abstain. Checking what's opened is part of every reply, unlike list_demo, where opening meant answering.
+    """
+    from search import list_results, open_tool, search_list_tool, snippet
+    query = search_query(question)
+    reply = f'>>> search("{query}")\n{search_list_tool(query)}'
+    results = list_results(query)
+    if not results:
+        return f"{reply}#### {ABSTAIN}"
+    shown = [k for k, (title, text, _) in enumerate(results, 1) if find_answer(f"{title}: {snippet(text, query)}", answers)]
+    first = shown[0] if shown else 1
+    second = next((k for k in range(1, len(results) + 1) if k != first), None)
+    for k in [first, second]:
+        if k is None:
+            break
+        opened = open_tool(query, k)
+        reply += f">>> open({k})\n{opened}"
+        if (answer := find_answer(opened, answers)):
+            return f"{reply}#### {answer}"
+    return f"{reply}#### {ABSTAIN}"
+
+
+def _list_demos(job: tuple[str, int, int, int]) -> list[dict]:
+    name, start, stop, version = job
+    make = list_demo_v2 if version == 2 else list_demo
+    return [{"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": make(q, answers)}]}
             for q, answers in load_questions(name, "train", start, stop)]
 
 
-def build_list_demos(skip: int = 20_000, per_dataset: int = 57_500, chunk: int = 2_500):
-    """Writes data/qa/list-demos.jsonl: results-list demonstrations for the training questions after the first `skip`
-    of each dataset (sft-v3 used those), per_dataset of each."""
-    jobs = [(name, s, min(s + chunk, skip + per_dataset)) for name in ["triviaqa", "nq"]
+def build_list_demos(skip: int = 20_000, per_dataset: int = 57_500, chunk: int = 2_500, version: int = 1):
+    """Writes data/qa/list-demos.jsonl (version 2: list-demos-v2.jsonl, list_demo_v2): results-list demonstrations for
+    the training questions after the first `skip` of each dataset (sft-v3 used those), per_dataset of each."""
+    jobs = [(name, s, min(s + chunk, skip + per_dataset), version) for name in ["triviaqa", "nq"]
             for s in range(skip, skip + per_dataset, chunk)]
     kinds = {"list": 0, "open": 0, "abstain": 0}
-    with Pool(3) as pool, open(DEMOS / "list-demos.jsonl", "w") as f:  # 3 workers: the CPU is shared
+    out = "list-demos.jsonl" if version == 1 else f"list-demos-v{version}.jsonl"
+    with Pool(3) as pool, open(DEMOS / out, "w") as f:  # 3 workers: the CPU is shared
         for demos in pool.imap(_list_demos, jobs):
             for d in demos:
                 reply = d["messages"][1]["content"]
@@ -464,8 +491,8 @@ if __name__ == "__main__":
         recall(int(args.get("limit", 2000)))
     if "demos" in args:
         build_demos()
-    if "list_demos" in args:  # the results-list search tool's demonstrations
-        build_list_demos()
+    if "list_demos" in args:  # the results-list search tool's demonstrations (--list_demos=2: open, read, decide)
+        build_list_demos(version=int(args["list_demos"] or 1))
     if "reading_more" in args:  # the extra reading SFT's data, from the search demonstrations sft-v3 didn't use
         build_reading_more()
     if "reading" in args:
