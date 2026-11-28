@@ -268,6 +268,14 @@ def generate(model, prompts: list[list[int]], max_new_tokens: int, temperature: 
                 still = []
                 for r, token in zip(active, next_ids):
                     if r.advance(token, max_new_tokens, max_len, tokenizer):
+                        # Pending tool output goes in all at once: its logits would be ignored anyway, and a token
+                        # per full forward pass makes long search results hundreds of times slower
+                        room = max_len - 2 - len(r.seq)
+                        if r.forced and room > 0:
+                            chunk, r.forced = r.forced[:room], r.forced[room:]
+                            r.seq += chunk
+                            r.tokens += chunk
+                            r.chosen += [0] * len(chunk)
                         still.append(r)
                     else:
                         outputs[r.index] = r.output(details)

@@ -1179,6 +1179,33 @@ stopping if MoE loses more than about 15%.
   published MoE gains at small scale (1.5-2x compute efficiency at best) don't reach that once the routing overhead
   is this large. Closed.
 
+## Bidirectional prompt attention in SFT (`sft-bidir-v3`)
+
+Prefix-LM attention (`sft.py --bidirectional_prompt`): tokens the model doesn't write, the prompt and each tool output,
+attend in both directions within their span, so passages are read with their own later words in view; everything the
+model writes stays causal. Generation re-reads each span whole (uncached). The reading pilot again (sft-readpilot-v3's
+data and settings, from sft-v3) with only the attention changed.
+
+| | sft-v3 | sft-readpilot-v3 (causal) | sft-bidir-v3 (prefix-LM) |
+|---|---:|---:|---:|
+| Reading, retrieved: correct / abstain / wrong | 17.1 / 68.3 / 14.6 | **22.5** / 63.7 / **13.7** | 19.3 / 66.4 / 14.3 |
+| TriviaQA: correct / abstain / wrong (score) | 14.6 / 68.1 / 17.3 (-0.027) | **17.2** / 67.3 / 15.4 (+0.018) | 16.0 / 70.0 / **14.1** (+0.019) |
+| NQ: correct / wrong (score) | 3.5 / 15.9 (-0.124) | **5.8** / 14.2 (**-0.084**) | 4.5 / 14.5 (-0.099) |
+| Reading, paragraph handed: correct / abstain / wrong | 39.4 / 7.1 / 53.5 | 22.4 / 52.3 / 25.2 | 18.3 / 61.0 / 20.8 |
+| GSM8K / SVAMP | 34.6 / 54.0 | 31.1 / 53.7 | 28.1 / 49.5 |
+| HumanEval / MBPP | | 7.3 / 4.8 | 3.7 / 3.8 |
+| Chat val loss (sft-v3's val) | 1.5796 | **1.5783** | 1.5915 |
+| SFT minutes | | 58 | 74 |
+
+- Worse almost everywhere: retrieved reading 3.2 points fewer correct, NQ, math (GSM8K -3.0, SVAMP -4.2), code and chat
+  loss all lower; TriviaQA's score ties only because it answers less. Not adopted.
+- The model was pretrained causally, and switching how prompts are read costs more than one SFT gives back: val loss
+  starts at 1.76 (against 1.58 causal) and ends at 1.59, still above the causal pilot. The benefit, if any, needs the
+  pretraining objective to match (research item: bidirectional pretraining).
+- Cost: SFT 26% slower (no flash attention with a custom mask), and the uncached evaluation took 4.7 h because tool
+  output went in one token per forward pass; chat.py now feeds it at once (62 of 64 TriviaQA replies identical to the
+  cached path, as fast).
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base

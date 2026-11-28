@@ -86,7 +86,7 @@ seed before it's accepted.
    parameters with all 12.3M problems (recalled, not re-read; its models were pretrained on code, and its headline
    results pair the generator with a separate verifier, so check which setup the 125M figure is before relying on
    it). 41% is probably not this size's limit either way.
-5. **Bidirectional prompt attention in SFT (prefix-LM).** Let prompt tokens attend to each other in both directions,
+5. **Bidirectional prompt attention in SFT (prefix-LM).** Tried (sft-bidir-v3, RESULTS.md): on a causally pretrained base it's worse almost everywhere (retrieved reading -3.2, GSM8K -3.0, chat loss +0.013); only bidirectional pretraining (research ideas) could tell if it helps. Original note: let prompt tokens attend to each other in both directions,
    so the passage is read knowing the question, and keep generation causal. A mask change, applied in SFT only, on a
    base pretrained causally. Test on SQuAD reading with the question first and last, and on GSM8K. Cheap enough to
    belong here; the full version with a matching pretraining objective is under research ideas.
