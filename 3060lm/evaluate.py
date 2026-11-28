@@ -101,7 +101,7 @@ def option_scores(model, sequences: list[tuple[list[int], list[int]]]) -> list[f
     return scores
 
 
-def score_benchmark(model, tokenizer, name: str) -> dict:
+def score_benchmark(model, tokenizer, name: str, bos_id: int = BOS_ID) -> dict:
     """
     Three ways to pick the option, from the same forward passes:
     - accuracy: the highest total log-probability, which favors short options
@@ -113,11 +113,11 @@ def score_benchmark(model, tokenizer, name: str) -> dict:
     questions = load_benchmark(name)
     sequences, spans = [], []
     for context, options, _ in questions:
-        context_ids = [BOS_ID] + tokenizer.encode(context).ids
+        context_ids = [bos_id] + tokenizer.encode(context).ids
         spans.append((len(sequences), len(sequences) + len(options)))
         sequences.extend((context_ids, tokenizer.encode(o).ids) for o in options)
     scores = option_scores(model, sequences)
-    neutral = [BOS_ID] + tokenizer.encode("Answer:").ids
+    neutral = [bos_id] + tokenizer.encode("Answer:").ids
     unique = sorted({o for _, opts, _ in questions for o in opts})
     unconditional = dict(zip(unique, option_scores(model, [(neutral, tokenizer.encode(o).ids) for o in unique])))
     n = len(questions)
