@@ -1206,6 +1206,37 @@ data and settings, from sft-v3) with only the attention changed.
   output went in one token per forward pass; chat.py now feeds it at once (62 of 64 TriviaQA replies identical to the
   cached path, as fast).
 
+## Research: how much QA is lost to search (`query_study.py`)
+
+The first research question, bridging from the time-limited model: when the model answers a factual question it
+searches with the question and reads BM25's top 3 Wikipedia passages, so it can only answer from those. How often do
+they contain an accepted answer, and how much would other searches find? First 1,000 TriviaQA and NQ validation
+questions each (the QA evals' questions), answer found by string match (`qa.find_answer`).
+
+| Search | TriviaQA | NQ |
+|---|---:|---:|
+| The question, top 3 (what the model does) | 49.7% | 37.7% |
+| The question, top 5 | 54.8% | 43.9% |
+| The question, top 10 | 60.6% | 52.5% |
+| The question, top 20 | 66.1% | 60.4% |
+| Named spans as phrases plus rare words, top 3 | 38.3% | 20.8% |
+| Named spans against titles only, top 3 | 19.2% | 0.4% |
+| Two searches: the question's top 3 and the named spans' top 3 | 54.4% | 40.2% |
+| Any of the three top-3 searches | 56.1% | 40.2% |
+
+(Named spans: capitalized runs, quoted text, numbers; 85% of TriviaQA questions have one, 12% of NQ's lowercase ones.)
+
+- Half of TriviaQA's answers and 62% of NQ's never reach the model. With the final model answering 10.2% of TriviaQA
+  correctly, reading turns about one in five of the searches that do find the answer into a correct answer; both
+  limits multiply.
+- The answers are mostly there to be found: BM25's top 20 holds 66% and 60%, 16 and 23 points more than its top 3.
+  The problem is ranking more than wording.
+- Rewording the query by rule does no better than reading further down the same results: a second, entity-focused
+  search adds 4.7 and 2.5 points, about what the top 5 adds (5.1, 6.2) with one search.
+- So the promising direction is choosing what to read, not rewriting what to search: a search tool that lists more
+  results (titles and a short snippet) and an `open` call for the one to read, trained on which result holds the
+  answer. The model's 1,024-token context fits about 5-6 full passages, so reading all 20 isn't an option.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
