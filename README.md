@@ -152,6 +152,16 @@ size, data mix and mid-training were decided on 3-hour runs and a short downstre
 | Batched Muon: the same update, 1.7x faster (one run; free speed) | 1.1732 |
 
 
+### Hardware utilization
+
+The 24-hour run (long-640: 84M parameters, 62.9M of them in the layers' matrices) averaged 34.0k tokens/s. A training
+token costs 6 FLOPs per matrix parameter plus attention: about 450 MFLOPs at 512 context with the sampled softmax
+(targets plus 2,048 random vocabulary rows) and 629 MFLOPs at 1,024 context with the full softmax, 477 averaged over
+the run's phases. That's about 16 TFLOPS, roughly 64% of the RTX 3060's ~25 TFLOPS peak for bf16 matrix math with
+fp32 accumulation. Counted the usual way for MFU, as if the full 32,768-row softmax ran throughout, it's about 78%;
+Muon's orthogonalization FLOPs aren't counted in either. What made the difference: torch.compile, a batched Muon
+(1.7x faster than PyTorch's), the sampled softmax for the first 85% of the run, and batch schedules sized for the GPU.
+
 ## Current recipe
 
 - **Model:** 16 layers, 640 dimensions, 10 heads, 84M parameters: RoPE, ReLU² MLPs, RMSNorm, QK-norm, value residual,
