@@ -129,6 +129,25 @@ logging. In order:
 5. **Code generation with tests.** MBPP's training split (374 problems) plus generated function-writing tasks with
    tests, rewarded by passing them. MBPP alone gives signal on only 43 problems (item 1), so this needs generated
    function-writing tasks with tests, or code SFT first (solutions to the generated tasks).
+6. **Token-level credit from privileged context (self-distillation).** A scalar reward says a reply failed, not where.
+   But a failure often carries information: the reference solution, the correct answer, a Python error or a failed
+   test's stack trace. The same model, shown that context, can say which of the reply's tokens it now finds unlikely.
+   Sample from the student p(y | question); score the sampled tokens under a frozen teacher q(y | question, context);
+   train the student toward q token by token (reverse KL on its own samples, on-policy distillation in the style of
+   GKD, Agarwal et al. 2024, with a privileged context instead of a bigger model; cf. context distillation, Snell et
+   al. 2022), alone or added to the outcome reward. RL's gain here stops at step 50 while pass@16 is 69% against 40%
+   greedy, the kind of gap a denser signal might close. Diagnostic first, no training: on wrong and right sampled
+   replies, does log q - log p fall on the tokens where wrong ones go wrong (numbers that appear in neither the
+   question nor the reference solution), and does it separate wrong replies from right ones? Context to try: GSM8K's
+   reference solution, the answer alone, and, for code, the execution error. Risk: the teacher may only raise the
+   final answer's tokens, so those are left out of the loss.
+7. **GRPO refinements (DAPO, Dr. GRPO).** rl.py already has two of them: advantages are reward minus the group mean
+   with no standard-deviation scaling (Dr. GRPO), and the loss is summed over tokens and divided by the step's trained
+   tokens, so long replies aren't down-weighted (Dr. GRPO, DAPO). Not tried: several updates per batch with
+   asymmetric "clip-higher" ratio clipping (DAPO; rl.py makes one on-policy update per batch, so it needs no clipping
+   now), dropping groups whose replies all get the same reward and sampling more to fill the batch (DAPO's dynamic
+   sampling; about 40% of groups give no signal here), and a KL-penalty sweep (kl_beta exists, used only in the first
+   model's reading test). The question: does better RL get past the 50-step plateau, or is the plateau the model's?
 
 ## Retrieval instead of memorization
 
