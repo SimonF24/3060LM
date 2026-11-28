@@ -1256,6 +1256,39 @@ the most question words (a query-biased snippet), from which the model would ope
 - Word overlap doesn't rank better than BM25 (it's worse at every cutoff), which is expected: BM25 already ranks by
   words. Whatever choosing adds has to come from judging meaning, which is what training would have to teach.
 
+## Research: a results-list search tool (`sft-listpilot-v3`)
+
+The search tool returns BM25's top 10 as a title and a query-biased 20-word snippet each; `open(k)` returns result k's
+passage (search.py; generation and SFT follow the model config's `search_list`). Demonstrations (`qa.py --list_demos`)
+for 115k TriviaQA/NQ training questions sft-v3 didn't use: answer from the list when a snippet shows an accepted answer
+(35%), otherwise open the first result whose passage holds one and answer (23%), otherwise abstain (42%). SFT from
+sft-v3 with the reading pilot's replay and settings (1,168 steps, 50 min), against the reading pilot.
+
+| | sft-v3 | sft-readpilot-v3 (3 passages) | sft-listpilot-v3 (list + open) |
+|---|---:|---:|---:|
+| TriviaQA: correct / abstain / wrong (score) | 14.6 / 68.1 / 17.3 (-0.027) | **17.2** / 67.3 / **15.4** (**+0.018**) | 16.0 / 47.8 / 36.3 (-0.203) |
+| NQ: correct / abstain / wrong (score) | 3.5 / 80.6 / 15.9 (-0.124) | 5.8 / 80.0 / **14.2** (**-0.084**) | **6.0** / 41.0 / 53.0 (-0.469) |
+| Replies that open a result / opened passage holds an answer | | | TriviaQA 31.7 / 12.2%, NQ 56.3 / 14.0% |
+| GSM8K / SVAMP | 34.6 / 54.0 | 31.1 / 53.7 | 32.0 / 55.3 |
+| Chat val loss | 1.5796 | 1.5783 | 1.5747 |
+
+The first 400 TriviaQA replies, by what the model did:
+
+| | Correct | Wrong | Abstain |
+|---|---:|---:|---:|
+| Answered from the list | 30 | 46 | |
+| Opened a result, then answered | 17 | 127 | 5 |
+| Abstained without opening (the list held an answer for 50) | | | 175 |
+
+- No more correct answers than three passages (16.0% against 17.2% on TriviaQA, 6.0% against 5.8% on NQ), and more
+  than twice the wrong ones: precision falls from 53% to 31% on TriviaQA.
+- The demonstrations taught "opening means answering": they open only a result that holds the answer, so the model
+  answers after 144 of 149 opens, and 127 of those are wrong. Only 38% of its opened passages hold an answer on
+  TriviaQA (25% on NQ), about BM25's top-1 rate (37%), so its choice from the list isn't better than taking the first.
+- What a second version needs: demonstrations that open the top result even when it lacks the answer and then
+  abstain or open the next (so checking is part of the behavior), and a judge of the choice better than this model's
+  snippets-only reading; RL with reward for opening a result that holds the answer would train the choice directly.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
