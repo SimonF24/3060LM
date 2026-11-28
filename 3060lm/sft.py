@@ -52,6 +52,7 @@ class SFTConfig:
     # Prefix-LM attention: tokens outside the assistant's replies (prompts, tool output) attend in both directions within
     # each contiguous span; stored in the model's config, so generation does the same (model.py bidirectional_prompt)
     bidirectional_prompt: bool = False
+    search_list: bool = False  # the data uses the results-list search tool; stored in the model's config
     benchmark_limit: int = 0  # problems per benchmark; 0 scores them all
     ckpt_every_min: float = 30.0  # saves training_runs/<name>/latest.pt this often
     resume: bool = False  # continue from training_runs/<name>/latest.pt
@@ -97,6 +98,8 @@ def main():
     model_config["max_seq_len"] = seq_len  # RoPE tables aren't saved, so they're rebuilt at the new length
     if cfg.bidirectional_prompt:
         model_config["bidirectional_prompt"] = True
+    if cfg.search_list:
+        model_config["search_list"] = True
     model_cfg = TransformerConfig(**model_config)
     model = Transformer(model_cfg).cuda()
     model.load_state_dict(ckpt["model"])

@@ -36,6 +36,9 @@ class TransformerConfig:
     # tokens attend in both directions; everything else stays causal. Set by SFT --bidirectional_prompt; generation then
     # runs without the cache so every span is re-read whole (chat.generate)
     bidirectional_prompt: bool = False
+    # The search tool's format the model was trained with: False, three whole passages; True, a list of titles and
+    # snippets plus open(k) (search.search_list_tool). Set by SFT --search_list; read by chat.generate
+    search_list: bool = False
     moe_top_k: int = 2
     embed_dim: int = 0 # if > 0 and < model_dim, factorize the embedding and output head through this dimension
     logit_softcap: float = 0.0 # if > 0, smoothly limit logits to +/- this value with a tanh

@@ -332,6 +332,11 @@ def evaluate_qa(model, tokenizer, name: str, limit: int = 2000, max_new_tokens: 
             "score_025": round(sum(REWARDS_025[o] for o in outcomes) / n, 4),
             **{k: round(v, 4) for k, v in rates.items()}, "lenient": round(lenient, 4),
             "searched": round(sum('>>> search("' in r for r in replies) / n, 4), "n": n,
+            # With the results-list tool: replies that opened a result, and those whose opened passage holds an answer
+            "opened": round(sum(">>> open(" in r for r in replies) / n, 4),
+            "opened_hit": round(sum(bool(m) and find_answer(m.group(1), answers) is not None for m, (_, answers) in
+                                    zip((re.search(r">>> open\(\d+\)\n(\[\d+\] [^\n]*\n)", r) for r in replies),
+                                        questions)) / n, 4),
             "examples": [{"question": q, "reply": r, "outcome": o}
                          for (q, _), r, o in list(zip(questions, replies, outcomes))[:5]]}
 
@@ -397,6 +402,47 @@ def build_reading_more(skip: int = 20_000):
             print(f"{name}: {len(answering):,} answering, {len(abstaining):,} abstaining", flush=True)
 
 
+def list_demo(question: str, answers: list[str]) -> str:
+    """
+    A reply with the results-list tool: answer from the list when a snippet shows an accepted answer; otherwise open the
+    first result whose passage holds one and answer from it; otherwise abstain.
+    """
+    from search import list_results, open_tool, search_list_tool, snippet
+    query = search_query(question)
+    listing = search_list_tool(query)
+    head = f'>>> search("{query}")\n{listing}'
+    results = list_results(query)
+    for title, text, _ in results:
+        if (answer := find_answer(f"{title}: {snippet(text, query)}", answers)):
+            return f"{head}#### {answer}"
+    for k, (title, text, _) in enumerate(results, 1):
+        if find_answer(f"{title}: {text}", answers):
+            opened = open_tool(query, k)
+            return f"{head}>>> open({k})\n{opened}#### {find_answer(opened, answers)}"
+    return f"{head}#### {ABSTAIN}"
+
+
+def _list_demos(job: tuple[str, int, int]) -> list[dict]:
+    name, start, stop = job
+    return [{"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": list_demo(q, answers)}]}
+            for q, answers in load_questions(name, "train", start, stop)]
+
+
+def build_list_demos(skip: int = 20_000, per_dataset: int = 57_500, chunk: int = 2_500):
+    """Writes data/qa/list-demos.jsonl: results-list demonstrations for the training questions after the first `skip`
+    of each dataset (sft-v3 used those), per_dataset of each."""
+    jobs = [(name, s, min(s + chunk, skip + per_dataset)) for name in ["triviaqa", "nq"]
+            for s in range(skip, skip + per_dataset, chunk)]
+    kinds = {"list": 0, "open": 0, "abstain": 0}
+    with Pool(3) as pool, open(DEMOS / "list-demos.jsonl", "w") as f:  # 3 workers: the CPU is shared
+        for demos in pool.imap(_list_demos, jobs):
+            for d in demos:
+                reply = d["messages"][1]["content"]
+                kinds["abstain" if reply.endswith(ABSTAIN) else "open" if ">>> open(" in reply else "list"] += 1
+                f.write(json.dumps(d) + "\n")
+    print(f"results-list demonstrations: {kinds}", flush=True)
+
+
 def recall(limit: int):
     """How often an accepted answer appears in BM25's top k passages, searching with the question."""
     from search import Searcher, format_results
@@ -418,6 +464,8 @@ if __name__ == "__main__":
         recall(int(args.get("limit", 2000)))
     if "demos" in args:
         build_demos()
+    if "list_demos" in args:  # the results-list search tool's demonstrations
+        build_list_demos()
     if "reading_more" in args:  # the extra reading SFT's data, from the search demonstrations sft-v3 didn't use
         build_reading_more()
     if "reading" in args:

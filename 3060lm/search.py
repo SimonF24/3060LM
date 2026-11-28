@@ -90,6 +90,50 @@ def search_tool(query: str) -> str:
     return format_results(_searcher(query, RESULTS))
 
 
+# The results-list tool: search returns LIST_RESULTS titles, each with a query-biased snippet, and open(k) returns
+# result k's whole passage (open_study.py measured the format: about 420 tokens for 10)
+LIST_RESULTS, SNIPPET_WORDS = 10, 20
+
+
+def snippet(text: str, query: str) -> str:
+    """The SNIPPET_WORDS-word window of text with the most distinct query words (stopwords aside)."""
+    query_terms = {w.lower() for w in re.findall(r"\w+", query) if w.lower() not in STOPWORDS}
+    words = text.split()
+    if len(words) <= SNIPPET_WORDS:
+        return " ".join(words)
+    best, best_score = 0, -1
+    for i in range(0, len(words) - SNIPPET_WORDS + 1, 2):
+        score = len({w.lower().strip(",.;:!?()'\"") for w in words[i:i + SNIPPET_WORDS]} & query_terms)
+        if score > best_score:
+            best, best_score = i, score
+    return " ".join(words[best:best + SNIPPET_WORDS])
+
+
+@functools.lru_cache(maxsize=100_000)
+def list_results(query: str) -> tuple:
+    global _searcher
+    if _searcher is None:
+        _searcher = Searcher()
+    return tuple(_searcher(query, LIST_RESULTS))
+
+
+def search_list_tool(query: str) -> str:
+    """The list: '[k] title: snippet' per result."""
+    results = list_results(query)
+    if not results:
+        return "(no results)\n"
+    return "".join(f"[{k}] {title}: {snippet(text, query)}\n" for k, (title, text, _) in enumerate(results, 1))
+
+
+def open_tool(query: str, k: int) -> str:
+    """Result k of the query's list, whole, as '[k] title: text'."""
+    results = list_results(query)
+    if not 1 <= k <= len(results):
+        return "(no such result)\n"
+    title, text, _ = results[k - 1]
+    return f"[{k}] {title}: {' '.join(text.split())}\n"
+
+
 if __name__ == "__main__":
     if "--build" in sys.argv:
         build()

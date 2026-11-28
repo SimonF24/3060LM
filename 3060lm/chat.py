@@ -74,6 +74,8 @@ def calculate(expression: str) -> str | None:
 SEARCH_CALL = re.compile(r'>>> search\("([^"\n]*)"\)\n$')  # an open search call at the end of the text
 SEARCH_OUTPUT = re.compile(r'>>> search\("[^"\n]*"\)\n((?:\[\d+\] [^\n]*\n|\(no results\)\n)+)')
 PYTHON_OUTPUT = re.compile(r"```\n>>> [A-Za-z_]\w*\(\)\n([^\n]*\n)")  # the line after a Python call is its output
+OPEN_CALL = re.compile(r">>> open\((\d+)\)\n$")  # results-list tool (search.search_list_tool): open result k
+OPEN_OUTPUT = re.compile(r">>> open\(\d+\)\n((?:\[\d+\] [^\n]*\n|\(no such result\)\n))")
 python_tool = PythonTool()
 
 
@@ -100,6 +102,8 @@ def segments(text: str) -> list[tuple[str, int]]:
     for match in PYTHON_OUTPUT.finditer(text):
         spans.append((match.start(1), match.end(1), match.group(1)))
     for match in SEARCH_OUTPUT.finditer(text):
+        spans.append((match.start(1), match.end(1), match.group(1)))
+    for match in OPEN_OUTPUT.finditer(text):
         spans.append((match.start(1), match.end(1), match.group(1)))
     pieces, start = [], 0
     for begin, end, output in sorted(spans):
@@ -178,8 +182,9 @@ def decode_graphs(model, batch_size: int) -> tuple:
 
 class _Reply:
     """One reply in progress: the sequence so far, and tool output still to be fed in."""
-    def __init__(self, index: int, prompt: list[int]):
+    def __init__(self, index: int, prompt: list[int], search_list: bool = False):
         self.index, self.seq = index, list(prompt)
+        self.search_list, self.last_query = search_list, None  # the results-list tool, and the query open() reads
         self.tokens, self.chosen = [], []  # reply tokens, and 1 for each the model sampled (0 for tool output)
         self.forced = []  # tool output still to be fed in, one token per step
         self.sampled, self.ended = 0, False
@@ -204,8 +209,13 @@ class _Reply:
             elif tail.endswith("()\n") and (code := python_call(tokenizer.decode(self.tokens))):
                 self.forced = tokenizer.encode(python_tool(*code) + "\n").ids
             elif tail.endswith('")\n') and (query := SEARCH_CALL.search(tail)):
-                from search import search_tool  # imported here, so chat.py works without the index
-                self.forced = tokenizer.encode(search_tool(query.group(1))).ids
+                from search import search_list_tool, search_tool  # imported here, so chat.py works without the index
+                self.last_query = query.group(1)
+                tool = search_list_tool if self.search_list else search_tool
+                self.forced = tokenizer.encode(tool(self.last_query)).ids
+            elif self.search_list and self.last_query and tail.endswith(")\n") and (opened := OPEN_CALL.search(tail)):
+                from search import open_tool
+                self.forced = tokenizer.encode(open_tool(self.last_query, int(opened.group(1)))).ids
         return self.sampled < max_new_tokens or bool(self.forced)
 
     def output(self, details: bool):
@@ -247,11 +257,12 @@ def generate(model, prompts: list[list[int]], max_new_tokens: int, temperature: 
     # prompt tokens the model wrote (prompt_written, 1 per token; a search call placed in the prompt, say) keeps the
     # spans as training saw them; by default the whole prompt is one span
     bidirectional = getattr(model.config, "bidirectional_prompt", False)
+    search_list = getattr(model.config, "search_list", False)  # which search tool the model was trained with
     from model import block_ids
     if not cache or bidirectional:
         written = prompt_written or [[0] * len(p) for p in prompts]
         for b in range(0, len(order), batch_size):
-            active = [_Reply(i, prompts[i][-(max_len - 1):]) for i in order[b:b + batch_size]]
+            active = [_Reply(i, prompts[i][-(max_len - 1):], search_list) for i in order[b:b + batch_size]]
             while active:
                 x = torch.full((len(active), max(len(r.seq) for r in active)), PAD, dtype=torch.long)
                 w = torch.ones_like(x)  # padding counts as written, so it joins no span
@@ -290,7 +301,7 @@ def generate(model, prompts: list[list[int]], max_new_tokens: int, temperature: 
 
     def refill(free: list[int]):
         """Prefills the next prompts into free slots and sets their logits."""
-        new = [_Reply(i, prompts[i][-(max_len - 1):]) for i in [queue.pop() for _ in range(min(len(free), len(queue)))]]
+        new = [_Reply(i, prompts[i][-(max_len - 1):], search_list) for i in [queue.pop() for _ in range(min(len(free), len(queue)))]]
         rows, replies = free[:len(new)], new
         width = max(len(r.seq) for r in replies)
         x = torch.full((len(replies), width), PAD, dtype=torch.long)
