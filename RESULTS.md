@@ -1237,6 +1237,25 @@ questions each (the QA evals' questions), answer found by string match (`qa.find
   results (titles and a short snippet) and an `open` call for the one to read, trained on which result holds the
   answer. The model's 1,024-token context fits about 5-6 full passages, so reading all 20 isn't an option.
 
+A results list (`open_study.py`): BM25's top N for the question, each shown as its title and the 20-word window with
+the most question words (a query-biased snippet), from which the model would open the passages to read.
+
+| | TriviaQA, list of 10 | TriviaQA, list of 20 | NQ, list of 10 | NQ, list of 20 |
+|---|---:|---:|---:|---:|
+| An answer in BM25's top 1 / 2 / 3 passages | 37.4 / 45.0 / 49.6% | | 25.0 / 32.2 / 37.7% | |
+| An answer somewhere in the list (perfect choice) | 60.5% | 66.1% | 52.4% | 60.4% |
+| An answer inside a snippet (answerable from the list alone) | 38.4% | 46.3% | 24.1% | 31.0% |
+| Top 1 / 2 / 3 after reranking by snippet and title overlap | 33.6 / 40.5 / 45.9% | 32.1 / 40.0 / 45.3% | 23.7 / 31.5 / 37.7% | 22.7 / 30.7 / 36.9% |
+| The list's length in the model's tokens | 418 | 844 | 413 | 835 |
+
+- A list of 10 fits the context with a passage opened from it (about 420 tokens), and a perfect choice from it would
+  find an answer for 60.5% / 52.4% of questions against today's 49.6% / 37.7%: up to 11 and 15 points of headroom.
+  A list of 20 adds 6-8 more but takes 840 tokens, too many.
+- The snippets alone show an answer for 38% of TriviaQA and 24% of NQ, so many questions could be answered from the
+  list without opening anything.
+- Word overlap doesn't rank better than BM25 (it's worse at every cutoff), which is expected: BM25 already ranks by
+  words. Whatever choosing adds has to come from judging meaning, which is what training would have to teach.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
