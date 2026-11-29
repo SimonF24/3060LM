@@ -1289,6 +1289,28 @@ The first 400 TriviaQA replies, by what the model did:
   abstain or open the next (so checking is part of the behavior), and a judge of the choice better than this model's
   snippets-only reading; RL with reward for opening a result that holds the answer would train the choice directly.
 
+**Version 2, open, read, decide (`sft-listpilot2-v3`, `qa.py --list_demos=2`):** every demonstration opens a result
+first (the one whose snippet shows an answer, else the top one), answers if its passage holds one, else opens the next
+and answers or abstains: 54,968 answer after reading, 60,032 abstain after reading two. Otherwise the same as version 1
+(SFT 88 min, slowed by CPU load near 12).
+
+| | sft-readpilot-v3 (3 passages) | version 1 | version 2 |
+|---|---:|---:|---:|
+| TriviaQA: correct / abstain / wrong (score) | **17.2** / 67.3 / **15.4** (**+0.018**) | 16.0 / 47.8 / 36.3 (-0.203) | 15.5 / 62.2 / 22.3 (-0.068) |
+| NQ: correct / abstain / wrong (score) | **5.8** / 80.0 / 14.2 (-0.084) | 6.0 / 41.0 / 53.0 (-0.469) | 1.6 / 92.8 / **5.6** (**-0.040**) |
+| Opens a result / first opened passage holds an answer | | TriviaQA 31.7 / 12.2%, NQ 56.3 / 14.0% | TriviaQA 99.1 / 39.4%, NQ 99.7 / 23.9% |
+| GSM8K / SVAMP | 31.1 / 53.7 | 32.0 / 55.3 | 28.1 / 53.1 |
+
+- Checking fixes most of version 1's wrong answers (TriviaQA 36.3% to 22.3%), but correct answers don't rise above
+  three whole passages on either set (15.5% against 17.2% on TriviaQA; NQ collapses into abstaining, 1.6%).
+- The first opened passage holds an answer 39.4% of the time on TriviaQA against BM25's top-1 rate of 37.4%: the model
+  picks about as well as taking the first result. On NQ (23.9% against 25.0%) not even that.
+- Conclusion for this direction at 84M: a results list doesn't beat handing over three passages. The headroom the list
+  study found (an answer within the top 10 for 60.5% / 52.4%) is real, but this model can't judge from a snippet which
+  result holds it, so it reads top results and pays for the extra format. Picking needs either a stronger judge (a
+  learned reranker, or RL on the choice, with reward for opening a result that holds the answer) or a bigger model.
+
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base

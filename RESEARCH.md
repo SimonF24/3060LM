@@ -168,7 +168,7 @@ Where it stands: reading, not retrieval, is the bottleneck. With the answer's pa
    below about 1B parameters. Start with reading at the three 3-hour sizes (29, queued after 28), then closed-book and
    open-book TriviaQA at each size after the same SFT. One seed per size, and reading varied 23 vs 15 between two
    seeds before, so only a large gap counts until more seeds are run.
-3. **Better querying.** Measured (query_study.py, RESULTS.md): BM25's top 3 holds an answer for 49.7% of TriviaQA and 37.7% of NQ, its top 20 for 66.1% and 60.4%, and rule-based rewording adds no more than reading further down; so choosing what to read (a results list and an `open` call) looks better than rewriting queries. Original note: the model rewrites the question as a query and can search again with what it found
+3. **Better querying.** Measured (query_study.py, RESULTS.md): BM25's top 3 holds an answer for 49.7% of TriviaQA and 37.7% of NQ, its top 20 for 66.1% and 60.4%, and rule-based rewording adds no more than reading further down; so choosing what to read (a results list and an `open` call) looks better than rewriting queries. Tried in two versions (sft-listpilot-v3, sft-listpilot2-v3): no more correct answers than three passages; the model's pick from the list is about BM25's top 1. Left: RL on the choice. Original note: the model rewrites the question as a query and can search again with what it found
    (multi-hop). A small dense retriever would find better passages than BM25, but borrows another model and must be
    stated plainly, like the vision encoder.
 
