@@ -1340,6 +1340,48 @@ wrong, since the model's Python solutions take their constants from the question
 - Worth a training test: math RL from the same start with the per-token signal added (delta as a token-level
   advantage, or reverse KL to the reference-conditioned teacher), against plain GRPO at equal steps.
 
+### Training test: token-level credit in math RL (`rl.py --credit_lambda`)
+
+Math RL from `sft-vote-read-r1-v3` with the current model's last-stage config (100 steps, 32 problems × 16 replies,
+lr 2e-5, seed 1337), with each wrong reply's negative advantage redistributed over its tokens. A frozen copy of the
+starting model scores each sampled token under the question alone and under the question plus GSM8K's worked solution
+(the diagnostic's template); delta is the difference, w = (mean delta - delta) / std delta over the judged tokens (sampled,
+before the final `####`), and each token's advantage is A · max(0, 1 + λw), rescaled so the reply's total blame is
+unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes per wrong reply, about 2-3 s of a
+16-20 s step.
+
+| | step 50 GSM8K / SVAMP (full) | step 100 GSM8K / SVAMP (full) | Python calls per reply at step 30 / 50 |
+|---|---:|---:|---:|
+| start (`sft-vote-read-r1-v3`) | 37.0 / 58.0 | | 1.0 |
+| plain GRPO (rl-vote-read-r1-v3, the current model) | | 39.7 / 56.6 | 1.0 / 1.0 |
+| plain GRPO, rerun (rl-control-rerun) | 38.5 / 57.1 | 40.3 / 54.5 | 1.0 / 1.0 |
+| credit, every sampled token judged (rl-credit-l1, stopped at step 24) | | | 0.2 at step 13 |
+| credit, tool syntax not judged (rl-credit-nofence-l1) | **0.8 / 0.7** | **12.4 / 25.7** | 0.3 / 0.0 |
+
+- **Both credit runs collapsed.** The first broke within 13 steps: reward fell from +0.30 to +0.08, replies grew from
+  85 to 205 tokens and Python calls fell from 1.0 to 0.2 per reply. The cause was the code fence: shown a prose
+  solution, the teacher finds opening a Python block unlikely in every reply, so the fence was the most-blamed token
+  in 30% of wrong replies (4.8x the average blame), and RL taught the model to stop using the tool.
+- **Not judging the fence and `<<` only delayed it.** On 276 wrong replies from the start checkpoint this version's
+  most-blamed token is an unfamiliar number 16.5% of the time against 6.0% chance (13.2% with the fence judged; a
+  correct reply from the same group as the teacher's reference instead: 4.4%, chance level, since the teacher then
+  objects to wherever the wording departs from that reply). In training it held to step 20, then took the same path:
+  replies stopped ending (92% at step 20, 4% at step 50), the tool went unused, and with almost no group getting a
+  right answer by step 40 there was nearly no signal to recover with. Partial recovery by step 100.
+- **Reading:** the per-token signal is informative on average (the diagnostic stands) but is the wrong thing to
+  multiply into the advantage. It concentrates a wrong reply's push-down onto a few tokens at 5-7x, and the most-blamed
+  tokens are disproportionately ones that make the reply's *form* unlike a prose solution, not its mistake. Pushing
+  hard on those tokens of on-policy samples moves probability to whatever the model does instead, here rambling
+  prose that never ends; nothing in the reward catches it until correctness has already gone. Plain GRPO's flat
+  push spreads the same blame thinly and never touches the format.
+- Run-to-run noise from the two plain runs: 0.6 points on GSM8K and 2.1 on SVAMP at step 100. The plain rerun took
+  45 min against 26 for the original under CPU contention (load ~10 from other jobs); the collapsed credit run 61 min,
+  mostly from its 300-token replies.
+- What could still work, untested: confine the reweighting to digits and operators (the tokens a math mistake lives
+  in), cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
+  as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
+  these need a guard on format drift (calls per reply, replies that end) before an eval would notice.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base

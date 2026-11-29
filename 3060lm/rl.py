@@ -26,6 +26,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import time
 
 import numpy as np
@@ -94,6 +95,10 @@ class RLConfig:
     replay_rows: int = 64
     replay_weight: float = 1.0
     replay_micro_batch: int = 2  # replay rows per forward/backward pass (1,025 tokens each, beside the generation cache)
+    # Token-level credit from privileged context (RESEARCH.md RL item 6): on GSM8K math replies with negative advantage,
+    # a frozen copy of the initial model scores each sampled token with and without the worked solution in the prompt;
+    # tokens whose log-prob drops most when it's shown take more of the reply's blame (credit_weights). 0 is plain GRPO
+    credit_lambda: float = 0.0
 
 
 def train_problems() -> list[tuple[str, float]]:
@@ -163,10 +168,64 @@ def task_prompt(tokenizer, task: str, question: str, answer) -> list[int]:
     return ids
 
 
+CREDIT_PROMPT = "{question}\n\nA correct solution, for reference:\n{solution}"  # as credit_study.py
+
+
+def gsm8k_solutions() -> dict[str, str]:
+    """Question -> GSM8K's worked solution, calculator annotations removed and '#### 18' as 'The answer is 18.'"""
+    rows = pq.read_table(GSM8K_DIR / "train-00000-of-00001.parquet").to_pylist()
+    return {r["question"]: re.sub(r"\n#### (.+)$", r"\nThe answer is \1.", re.sub(r"<<[^>]*>>", "", r["answer"]).strip())
+            for r in rows}
+
+
+@torch.no_grad()
+def reply_logprobs(model, pairs: list[tuple[list[int], list[int]]], max_tokens: int = 4096) -> list[np.ndarray]:
+    """For each (prefix, reply), the model's log-prob of each reply token given the prefix and the reply before it."""
+    order = sorted(range(len(pairs)), key=lambda i: len(pairs[i][0]) + len(pairs[i][1]))
+    out = [None] * len(pairs)
+    b = 0
+    while b < len(order):
+        width = len(pairs[order[b]][0]) + len(pairs[order[b]][1])
+        e = b + 1
+        while e < len(order) and (e - b + 1) * (len(pairs[order[e]][0]) + len(pairs[order[e]][1])) <= max_tokens:
+            e += 1
+        rows = order[b:e]
+        width = max(len(pairs[i][0]) + len(pairs[i][1]) for i in rows)
+        x = torch.full((len(rows), width), PAD, dtype=torch.long)
+        for r, i in enumerate(rows):
+            x[r, :len(pairs[i][0]) + len(pairs[i][1])] = torch.tensor(pairs[i][0] + pairs[i][1])
+        x = x.cuda()
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            logits = model(x[:, :-1])
+        logp = -F.cross_entropy(logits.float().flatten(0, 1), x[:, 1:].flatten(), reduction="none").view(len(rows), -1)
+        for r, i in enumerate(rows):
+            start = len(pairs[i][0]) - 1
+            out[i] = logp[r, start:start + len(pairs[i][1])].cpu().numpy()
+        b = e
+    return out
+
+
+def credit_weights(delta: np.ndarray, keep: np.ndarray, lam: float) -> np.ndarray:
+    """
+    Per-token multipliers of a wrong reply's (negative) advantage. delta = log q(token | question + solution) -
+    log p(token | question). On the judged tokens (keep), w = (mean delta - delta) / std delta, so tokens the
+    solution makes least likely get more blame; the multiplier 1 + lam * w is floored at 0 (no token of a wrong reply
+    is pushed up) and rescaled to mean 1 over the judged tokens, so the reply's total blame is unchanged. Tokens not
+    judged keep 1.
+    """
+    factor = np.ones(len(delta))
+    d = delta[keep]
+    if len(d) < 3 or d.std() < 1e-6:
+        return factor
+    f = np.maximum(1 + lam * (d.mean() - d) / d.std(), 0)
+    factor[keep] = f * len(f) / f.sum()
+    return factor
+
+
 def policy_loss(model, batch: list[tuple[list[int], list[int], float]], n_tokens: int, reference=None,
                 kl_beta: float = 0.0) -> torch.Tensor:
     """
-    batch holds (token ids, trained flags per id, advantage). Returns the summed advantage-weighted negative
+    batch holds (token ids, trained flags per id, advantage: one per sequence, or one per id). Returns the summed advantage-weighted negative
     log-probability of the trained tokens, divided by n_tokens (the trained tokens in the whole step). With a
     reference model and kl_beta > 0, adds kl_beta times the k3 estimate of KL(policy || reference) on those tokens:
     exp(r) - r - 1 with r = log p_ref - log p, which is never negative and is 0 where the two agree.
@@ -176,7 +235,7 @@ def policy_loss(model, batch: list[tuple[list[int], list[int], float]], n_tokens
     weight = torch.zeros((len(batch), width))
     for r, (ids, trained, advantage) in enumerate(batch):
         x[r, :len(ids)] = torch.tensor(ids)
-        weight[r, :len(ids)] = torch.tensor(trained, dtype=torch.float32) * advantage
+        weight[r, :len(ids)] = torch.tensor(trained, dtype=torch.float32) * torch.as_tensor(advantage, dtype=torch.float32)
     x, weight = x.cuda(), weight.cuda()
     with torch.autocast("cuda", dtype=torch.bfloat16):
         logits = model(x[:, :-1])
@@ -209,12 +268,13 @@ def main():
     print(f"{cfg.name}: {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M parameters from {cfg.init}")
     optimizers = build_optimizers(model, cfg)
     reference = None
-    if cfg.kl_beta > 0:  # a frozen copy of the initial model
+    if cfg.kl_beta > 0 or cfg.credit_lambda > 0:  # a frozen copy of the initial model
         reference = Transformer(model_cfg).cuda()
         reference.load_state_dict(ckpt["model"])
         reference.eval().requires_grad_(False)
 
     tasks = cfg.tasks.split(",")
+    solutions = gsm8k_solutions() if cfg.credit_lambda > 0 else {}
     # With several tasks, QA, code and TinyGSM take their fractions of each step's problems and the first task the rest
     per_step = {tasks[0]: cfg.problems}
     if len(tasks) > 1:
@@ -336,6 +396,44 @@ def main():
             ids = prompt + reply["tokens"] + [END] * reply["ended"]
             trained = [0] * len(prompt) + reply["sampled"] + [1] * reply["ended"]
             sequences.append((ids, trained, advantage))
+        credit_s, blamed = 0.0, []
+        if cfg.credit_lambda > 0:
+            t1 = time.perf_counter()
+            # Wrong math replies, judged on the tokens the model sampled before the final '####'
+            wrong = []
+            for s_i, (i, advantage) in enumerate((i, a) for i, a in enumerate(advantages) if a != 0):
+                task, question, _ = batch[i // cfg.group]
+                if advantage < 0 and task == "math" and question in solutions:
+                    tokens = replies[i]["tokens"]
+                    cut = len(tokens)
+                    for j in range(len(tokens) - 1, -1, -1):
+                        if "####" in tokenizer.decode(tokens[j:]):
+                            cut = j
+                            break
+                    # Tool syntax isn't judged: shown a prose solution, the teacher finds opening a code block unlikely
+                    # in every reply, and blaming it taught the model to stop using the tool (rl-credit-l1)
+                    keep = np.array([j < cut and bool(replies[i]["sampled"][j]) and not any(
+                        m in tokenizer.decode([tokens[j]]) for m in ("```", "<<")) for j in range(len(tokens))])
+                    teacher = prompt_ids(tokenizer, [{"role": "user", "content": CREDIT_PROMPT.format(
+                        question=question, solution=solutions[question])}])
+                    wrong.append((s_i, i, tokens, keep, teacher))
+            if wrong:
+                student_lp = reply_logprobs(reference, [(prompts[i], tokens) for _, i, tokens, _, _ in wrong])
+                teacher_lp = reply_logprobs(reference, [(teacher, tokens) for _, _, tokens, _, teacher in wrong])
+                for (s_i, i, tokens, keep, _), p, q in zip(wrong, student_lp, teacher_lp):
+                    factor = credit_weights(q - p, keep, cfg.credit_lambda)
+                    ids, trained, advantage = sequences[s_i]
+                    per_id = [advantage] * len(ids)
+                    for j, f in enumerate(factor):
+                        per_id[len(prompts[i]) + j] = advantage * f
+                    sequences[s_i] = (ids, trained, per_id)
+                    if keep.sum() >= 3:
+                        blamed.append(float(factor[keep].max()))
+            credit_s = time.perf_counter() - t1
+            writer.add_scalar("train/credit_replies", len(wrong), step + 1)
+            writer.add_scalar("train/credit_s", credit_s, step + 1)
+            if blamed:
+                writer.add_scalar("train/credit_max_factor", float(np.mean(blamed)), step + 1)
 
         model.train()
         n_tokens = sum(sum(trained) for _, trained, _ in sequences)
@@ -400,7 +498,7 @@ def main():
         writer.add_scalar("train/cpu_load", os.getloadavg()[0], step + 1)
         print(f"step {step + 1}/{cfg.steps} | reward {task_rewards} | groups with signal {signal}/{cfg.problems} | "
               f"tokens {sum(lengths) / len(lengths):.0f} | calls {calls:.1f} | ended {sum(r['ended'] for r in replies) / len(replies):.0%} | "
-              f"loss {loss_sum:+.4f} | " + f"grad norm {rl_norm:.3f} | " + (f"replay {replay_sum:.3f} (grad norm {replay_norm:.3f}) | " if replay_sum is not None else "") + f"gen {t_gen:.0f}s train {time.perf_counter() - t0 - t_gen:.0f}s | "
+              f"loss {loss_sum:+.4f} | " + (f"credit {len(blamed)} replies, max x{np.mean(blamed):.1f} ({credit_s:.0f}s) | " if blamed else "") + f"grad norm {rl_norm:.3f} | " + (f"replay {replay_sum:.3f} (grad norm {replay_norm:.3f}) | " if replay_sum is not None else "") + f"gen {t_gen:.0f}s train {time.perf_counter() - t0 - t_gen:.0f}s | "
               f"{(time.perf_counter() - t_start) / 60:.1f} min", flush=True)
 
         if (step + 1) % cfg.eval_every == 0 or step + 1 == cfg.steps:
