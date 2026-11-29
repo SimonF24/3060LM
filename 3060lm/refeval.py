@@ -3,7 +3,8 @@ Published small models scored with our own benchmark code (evaluate.score_benchm
 ARC-Challenge; accuracy, acc_norm, acc_pmi), so they compare directly with ours rather than through numbers from
 other harnesses. Each model gets its own tokenizer and its own <|endoftext|> as the leading token, as ours get theirs.
 
-Usage: python refeval.py [hf_repo_or_local_path ...]   # appends to results/benchmarks.jsonl
+Usage: python refeval.py [hf_repo_or_local_path ...] [--batch_size=64]   # appends to results/benchmarks.jsonl
+       (Pythia-160M needs --batch_size=8: at 64 its forward pass fails with "CUDA error: device not ready")
        default: GPT-2 small, Pythia-160M, SmolLM2-135M, SmolLM2-360M (data/teachers)
 """
 import json
@@ -43,7 +44,9 @@ class HFTokenizer:
 
 
 def main():
+    import evaluate
     from evaluate import FILES, score_benchmark
+    evaluate.BATCH_SIZE = int(next((a.split("=")[1] for a in sys.argv[1:] if a.startswith("--batch_size=")), 64))
     for path in [a for a in sys.argv[1:] if not a.startswith("--")] or DEFAULT:
         model, tokenizer = HFModel(path), HFTokenizer(path)
         params = sum(p.numel() for p in model.parameters())

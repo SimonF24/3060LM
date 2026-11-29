@@ -73,6 +73,25 @@ Development compute isn't in these numbers: about 100 GPU-hours of speedruns, pr
 models (69 h, sharing one pretraining run); about 19 h of post-training branches and variants; and roughly 20 h of
 evaluation and profiling.
 
+### Against published small models
+
+Base models on the same four benchmarks, all scored by this repo's own code (`evaluate.py`; `refeval.py` runs
+Hugging Face models through it with their own tokenizers), acc_norm:
+
+| Model | Parameters | Training tokens | HellaSwag | PIQA | ARC-Easy | ARC-Challenge |
+|---|---:|---:|---:|---:|---:|---:|
+| **Model 3 base (long-640), 24 h on one RTX 3060** | **84M** | **2.9B** | 31.4% | **62.1%** | **46.2%** | **24.5%** |
+| Model 2 base (long-704) | 101M | 2.2B | 31.0% | 61.7% | 45.9% | 23.5% |
+| GPT-2 small | 124M | undisclosed (WebText) | **31.7%** | 61.9% | 40.5% | 22.4% |
+| Pythia-160M | 162M | 300B | 30.5% | 58.4% | 38.4% | 23.2% |
+| SmolLM2-135M | 135M | 2T | 43.8% | 68.8% | 58.2% | 29.2% |
+| SmolLM2-360M | 362M | 4T | 56.4% | 72.5% | 67.5% | 37.6% |
+
+Standard errors are about 0.5 points on HellaSwag, 1.1 on PIQA, 1.0 on ARC-Easy and 1.2 on ARC-Challenge. The base
+matches GPT-2 small and beats Pythia-160M (100 times the tokens) with fewer parameters, and is ahead of both on ARC,
+which the math- and education-heavy data mix favors. Current small models trained on trillions of tokens, like
+SmolLM2, are well ahead: that gap is data volume, which a 24-hour budget on one consumer GPU can't close.
+
 ### What worked
 
 - **A 45-minute speedrun harness** for pretraining changes, scored in bits per byte on fixed held-out text: from a
