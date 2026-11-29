@@ -1311,6 +1311,35 @@ and answers or abstains: 54,968 answer after reading, 60,032 abstain after readi
   learned reranker, or RL on the choice, with reward for opening a result that holds the answer) or a bigger model.
 
 
+## Research: can a teacher with privileged context assign token-level credit? (`credit_study.py`)
+
+A diagnostic for RESEARCH.md RL item 6, before any training. The final model (rl-vote-read-r1-v3) sampled 4 replies at
+T=1.0 to each of 300 GSM8K training questions: 480 right, 720 wrong. Each reply's own tokens (sampled, not tool output,
+and not the final `#### answer`) were scored by the same model under the question alone (the student) and under the
+question plus privileged context (the teacher): GSM8K's worked solution, or only the correct answer. delta = teacher
+log-prob minus student log-prob, per token.
+
+| Teacher's context | Separates right from wrong (AUROC of a reply's mean delta) | delta in wrong replies: unfamiliar numbers' digits / other digits / other tokens | Wrong reply's lowest-delta token is an unfamiliar number's digit (chance) |
+|---|---:|---:|---:|
+| Worked solution | **0.80** | **-0.72** / -0.41 / -0.17 | **21.9%** (5.6%) |
+| Correct answer only | 0.60 | -0.05 / -0.03 / -0.01 | 13.4% (5.6%) |
+
+(Unfamiliar numbers: numbers in neither the question nor the reference solution, a proxy for where a wrong reply goes
+wrong, since the model's Python solutions take their constants from the question. 247 wrong replies have one.)
+
+- Shown the worked solution, the model's per-token judgment carries real credit information: it tells a wrong reply
+  from a right one without seeing the final answer (AUROC 0.80), disagrees most on unfamiliar numbers (-0.72 per
+  token against -0.17 for ordinary tokens), and puts its single strongest objection on one 3.9 times as often as
+  chance would.
+- The answer alone is nearly useless as context (AUROC 0.60, deltas a twentieth the size): an 84M model can't work
+  back from the answer to which step is wrong, but it can compare against a worked solution.
+- Not clean credit: the teacher also marks down numbers it does recognize (-0.41) and some right replies (mean
+  -0.09), partly preferring its own wording to a different correct path. A training loss would need to keep that
+  from pushing every reply toward the reference's phrasing (mixing with the outcome reward, or counting only
+  wrong replies' tokens).
+- Worth a training test: math RL from the same start with the per-token signal added (delta as a token-level
+  advantage, or reverse KL to the reference-conditioned teacher), against plain GRPO at equal steps.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
