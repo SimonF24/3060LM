@@ -99,6 +99,14 @@ class RLConfig:
     # a frozen copy of the initial model scores each sampled token with and without the worked solution in the prompt;
     # tokens whose log-prob drops most when it's shown take more of the reply's blame (credit_weights). 0 is plain GRPO
     credit_lambda: float = 0.0
+    # Also right replies: their credit moves toward tokens the solution makes more likely (where the student was unsure
+    # but right), so a token type blamed in wrong replies is credited in right ones and GRPO's balance holds
+    credit_symmetric: bool = False
+    # Format guard: stop when Python calls per reply or the share of replies that end stay below these for
+    # guard_steps steps in a row (a collapsing run, rl-credit-l1 and rl-credit-nofence-l1); 0 turns it off
+    guard_calls: float = 0.0
+    guard_ended: float = 0.0
+    guard_steps: int = 3
 
 
 def train_problems() -> list[tuple[str, float]]:
@@ -205,19 +213,21 @@ def reply_logprobs(model, pairs: list[tuple[list[int], list[int]]], max_tokens: 
     return out
 
 
-def credit_weights(delta: np.ndarray, keep: np.ndarray, lam: float) -> np.ndarray:
+def credit_weights(delta: np.ndarray, keep: np.ndarray, lam: float, right: bool = False) -> np.ndarray:
     """
-    Per-token multipliers of a wrong reply's (negative) advantage. delta = log q(token | question + solution) -
-    log p(token | question). On the judged tokens (keep), w = (mean delta - delta) / std delta, so tokens the
-    solution makes least likely get more blame; the multiplier 1 + lam * w is floored at 0 (no token of a wrong reply
-    is pushed up) and rescaled to mean 1 over the judged tokens, so the reply's total blame is unchanged. Tokens not
-    judged keep 1.
+    Per-token multipliers of a reply's advantage. delta = log q(token | question + solution) - log p(token | question),
+    z its standardized value over the judged tokens (keep). A wrong reply's multiplier is 1 - lam * z (tokens the
+    solution makes least likely take more blame), a right reply's 1 + lam * z (tokens it makes more likely, where the
+    student was unsure but right, take more credit): together, advantage A + lam * |A| * z. Floored at 0 (no token is
+    pushed against its reply's outcome) and rescaled to mean 1 over the judged tokens, so the reply's total is
+    unchanged. Tokens not judged keep 1.
     """
     factor = np.ones(len(delta))
     d = delta[keep]
     if len(d) < 3 or d.std() < 1e-6:
         return factor
-    f = np.maximum(1 + lam * (d.mean() - d) / d.std(), 0)
+    z = (d - d.mean()) / d.std()
+    f = np.maximum(1 + lam * (z if right else -z), 0)
     factor[keep] = f * len(f) / f.sum()
     return factor
 
@@ -364,6 +374,7 @@ def main():
         history.append({"step": 0, **evaluate(0, cfg.eval_limit)})
 
     heartbeat = run_dir / "heartbeat"
+    low_streak, stopped_at = 0, None
     t_start = time.perf_counter() - prior_s - startup_s
     for step in range(start_step, cfg.steps):
         heartbeat.touch()
@@ -399,11 +410,12 @@ def main():
         credit_s, blamed = 0.0, []
         if cfg.credit_lambda > 0:
             t1 = time.perf_counter()
-            # Wrong math replies, judged on the tokens the model sampled before the final '####'
+            # Wrong math replies (and right ones with credit_symmetric), judged on the tokens the model sampled before
+            # the final '####'
             wrong = []
             for s_i, (i, advantage) in enumerate((i, a) for i, a in enumerate(advantages) if a != 0):
                 task, question, _ = batch[i // cfg.group]
-                if advantage < 0 and task == "math" and question in solutions:
+                if (advantage < 0 or cfg.credit_symmetric) and task == "math" and question in solutions:
                     tokens = replies[i]["tokens"]
                     cut = len(tokens)
                     for j in range(len(tokens) - 1, -1, -1):
@@ -421,8 +433,8 @@ def main():
                 student_lp = reply_logprobs(reference, [(prompts[i], tokens) for _, i, tokens, _, _ in wrong])
                 teacher_lp = reply_logprobs(reference, [(teacher, tokens) for _, _, tokens, _, teacher in wrong])
                 for (s_i, i, tokens, keep, _), p, q in zip(wrong, student_lp, teacher_lp):
-                    factor = credit_weights(q - p, keep, cfg.credit_lambda)
                     ids, trained, advantage = sequences[s_i]
+                    factor = credit_weights(q - p, keep, cfg.credit_lambda, right=advantage > 0)
                     per_id = [advantage] * len(ids)
                     for j, f in enumerate(factor):
                         per_id[len(prompts[i]) + j] = advantage * f
@@ -501,6 +513,14 @@ def main():
               f"loss {loss_sum:+.4f} | " + (f"credit {len(blamed)} replies, max x{np.mean(blamed):.1f} ({credit_s:.0f}s) | " if blamed else "") + f"grad norm {rl_norm:.3f} | " + (f"replay {replay_sum:.3f} (grad norm {replay_norm:.3f}) | " if replay_sum is not None else "") + f"gen {t_gen:.0f}s train {time.perf_counter() - t0 - t_gen:.0f}s | "
               f"{(time.perf_counter() - t_start) / 60:.1f} min", flush=True)
 
+        ended_share = sum(r["ended"] for r in replies) / len(replies)
+        low = (cfg.guard_calls > 0 and calls < cfg.guard_calls) or (cfg.guard_ended > 0 and ended_share < cfg.guard_ended)
+        low_streak = low_streak + 1 if low else 0
+        if low_streak >= cfg.guard_steps:
+            stopped_at = step + 1
+            print(f"Format guard: calls {calls:.2f} / ended {ended_share:.0%} below {cfg.guard_calls} / "
+                  f"{cfg.guard_ended:.0%} for {cfg.guard_steps} steps, stopping at step {stopped_at}", flush=True)
+            break
         if (step + 1) % cfg.eval_every == 0 or step + 1 == cfg.steps:
             history.append({"step": step + 1, **evaluate(step + 1, cfg.eval_limit)})
             state = {"model": model.state_dict(), "optimizers": [o.state_dict() for o, _ in optimizers],
@@ -517,8 +537,8 @@ def main():
     torch.save({"model": model.state_dict(), "model_config": asdict(model_cfg), "config": asdict(cfg)},
                run_dir / "final.pt")
     t0 = time.perf_counter()
-    final = evaluate(cfg.steps, cfg.final_eval_limit)
-    result = {"name": cfg.name, "init": cfg.init, **final, "history": history, "steps": cfg.steps,
+    final = evaluate(stopped_at or cfg.steps, cfg.final_eval_limit)
+    result = {"name": cfg.name, "init": cfg.init, **final, "history": history, "steps": cfg.steps, "stopped_at": stopped_at,
               "train_min": round(train_min, 1), "eval_s": round(time.perf_counter() - t0),
               "peak_mem_GB": round(torch.cuda.max_memory_allocated() / 1e9, 2), "config": asdict(cfg)}
     with open(ROOT / "results/rl.jsonl", "a") as f:

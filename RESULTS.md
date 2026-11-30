@@ -1389,7 +1389,16 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   fix has to keep each token type's net credit change near zero across the batch (center the extra blame per token
   type, or reweight right replies' tokens symmetrically), and confining the reweighting to digits and operators
   would make it worse.
-- What could still work, untested: balance the extra blame per token type as above,
+- **Symmetric credit doesn't restore the balance; the operator blame is mostly the teacher's style bias.** Extending
+  the rule to right replies (`--credit_symmetric`: credit 1 + λz, so tokens the solution makes more likely take more
+  of a right reply's credit) makes the same batch worse: ` (` -0.28 and ` /` -0.23 per use. The teacher's standardized
+  delta z is as low in right replies as in wrong ones, ` (` -2.75 vs -1.48 and ` /` -0.90 vs -1.16 (`result` -0.36
+  vs -0.22, ` *` -0.21 vs -0.30), so their blame was a dislike of the reply's form (GSM8K's prose rarely groups with
+  parentheses), not a sign of mistakes. The part that does differ by outcome is small: about 0.2 lower z in wrong
+  replies on ` +`, ` -`, ` /` and digits. No training run, since the rule failed the balance check that was its gate.
+  Any further version has to subtract each token type's typical z (from right replies, or a running mean) so only
+  the outcome-specific part is left, and that part is a fifth the size of what the runs above trained on.
+- What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
   these need a guard on format drift (calls per reply, replies that end) before an eval would notice.
