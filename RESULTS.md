@@ -1398,6 +1398,14 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   replies on ` +`, ` -`, ` /` and digits. No training run, since the rule failed the balance check that was its gate.
   Any further version has to subtract each token type's typical z (from right replies, or a running mean) so only
   the outcome-specific part is left, and that part is a fifth the size of what the runs above trained on.
+- **A per-token baseline mostly removes the bias and keeps the localization** (same batch; each token type's mean
+  delta in the batch's right replies subtracted before standardizing, all replies' mean for types with fewer than 5
+  right uses). A wrong reply's most-blamed token is an unfamiliar number 23.1% of the time against 22.2% without the
+  baseline (chance 6.3%, 117 replies). Net push per use, plain / symmetric / symmetric debiased: ` (` -0.009 / -0.281 /
+  +0.025, ` /` +0.003 / -0.231 / +0.003. The debiased symmetric rule leaves its own smaller drift, upward: ` +`
+  +0.044 to +0.118, ` result` +0.007 to +0.085, operators as a whole +0.4 to +1.9 per 1,000 tokens. Debiased wrong-only
+  halves the raw rule's change but keeps ` /` at -0.12. The baseline here is in-sample (the same batch it corrects); in
+  training it would come from a running mean, so noisier.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
