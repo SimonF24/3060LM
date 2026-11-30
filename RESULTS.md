@@ -1377,8 +1377,20 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
 - Run-to-run noise from the two plain runs: 0.6 points on GSM8K and 2.1 on SVAMP at step 100. The plain rerun took
   45 min against 26 for the original under CPU contention (load ~10 from other jobs); the collapsed credit run 61 min,
   mostly from its 300-token replies.
-- What could still work, untested: confine the reweighting to digits and operators (the tokens a math mistake lives
-  in), cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
+- **Where the credit weighting breaks GRPO's balance** (one batch from the start checkpoint: 64 problems × 16, 400
+  wrong replies, 52k trained tokens). Under plain GRPO a token used alike in right and wrong replies gets a net push
+  of about zero, since a group's advantages sum to zero (` result` +0.007 per use, ` /` +0.003, ` *` +0.010). Under the
+  credit rule the net push per 1,000 trained tokens goes from +0.4 to -1.4 on operators and -2.9 to -3.6 on digits,
+  and from -6.9 to -4.4 on everything else, so format tokens as a whole are pushed down less, not more. Two
+  tokens take most of it: ` /` (+0.003 to -0.207 per use) and ` (` (-0.009 to -0.202), about 5x the next. The teacher's
+  blame is often in the right place in a reply (a wrong division or grouping), but a token-level push turns "this
+  division was the mistake" into "divide less", which correct replies need; plain GRPO cancels it because right
+  replies use ` /` as often. (Not shown: the step from fewer divisions and parentheses to the unending prose.) So a
+  fix has to keep each token type's net credit change near zero across the batch (center the extra blame per token
+  type, or reweight right replies' tokens symmetrically), and confining the reweighting to digits and operators
+  would make it worse.
+- What could still work, untested: balance the extra blame per token type as above
+  cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
   these need a guard on format drift (calls per reply, replies that end) before an eval would notice.
 
