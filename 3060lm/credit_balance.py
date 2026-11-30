@@ -1,11 +1,14 @@
 """Net push per token string in one RL batch: plain GRPO, the wrong-only credit rule of rl-credit-nofence-l1, and the symmetric rule (RESULTS.md). Usage: python credit_balance.py"""
 import sys, collections, numpy as np, torch
 
-from rl import credit_weights, reply_logprobs, gsm8k_solutions, CREDIT_PROMPT, train_problems, reward
+from rl import credit_weights, reply_logprobs, gsm8k_solutions, CREDIT_PROMPT, CODE_PROMPT, train_problems, reward
 from chat import generate, prompt_ids, model_tokenizer
 from evaluate import load_model
 G, N = 16, 64
 model = load_model("../training_runs/sft-vote-read-r1-v3/final.pt"); tok = model_tokenizer(model)
+if "--code" in sys.argv:  # a teacher prompt that says the reply will be Python
+    CREDIT_PROMPT = CODE_PROMPT
+print("teacher prompt:", repr(CREDIT_PROMPT))
 sol = gsm8k_solutions(); probs = train_problems()[1000:1000 + N]
 torch.manual_seed(2)
 prompts = [prompt_ids(tok, [{"role": "user", "content": q}]) for q, _ in probs for _ in range(G)]

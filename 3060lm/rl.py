@@ -102,6 +102,11 @@ class RLConfig:
     # Also right replies: their credit moves toward tokens the solution makes more likely (where the student was unsure
     # but right), so a token type blamed in wrong replies is credited in right ones and GRPO's balance holds
     credit_symmetric: bool = False
+    # Subtract each token type's typical delta before standardizing: a running mean (decay credit_decay per step) of
+    # its delta in right replies, or in all replies for types with fewer than 5 right uses. The teacher's dislike of
+    # a token's form (' (' in code, which GSM8K's prose rarely uses) cancels, and only how this reply differs is left
+    credit_debias: bool = False
+    credit_decay: float = 0.9
     # Format guard: stop when Python calls per reply or the share of replies that end stay below these for
     # guard_steps steps in a row (a collapsing run, rl-credit-l1 and rl-credit-nofence-l1); 0 turns it off
     guard_calls: float = 0.0
@@ -177,6 +182,9 @@ def task_prompt(tokenizer, task: str, question: str, answer) -> list[int]:
 
 
 CREDIT_PROMPT = "{question}\n\nA correct solution, for reference:\n{solution}"  # as credit_study.py
+# The same, telling the teacher the reply will be Python, so code's form isn't what it objects to
+CODE_PROMPT = ("{question}\n\nA correct solution in words, for reference:\n{solution}\n\n"
+               "Solve it by writing a Python function that computes the answer.")
 
 
 def gsm8k_solutions() -> dict[str, str]:
@@ -285,6 +293,8 @@ def main():
 
     tasks = cfg.tasks.split(",")
     solutions = gsm8k_solutions() if cfg.credit_lambda > 0 else {}
+    # Running per-token sums for credit_debias: delta and count, in right replies and in all replies
+    debias = np.zeros((4, model_cfg.vocab_size))
     # With several tasks, QA, code and TinyGSM take their fractions of each step's problems and the first task the rest
     per_step = {tasks[0]: cfg.problems}
     if len(tasks) > 1:
@@ -432,9 +442,23 @@ def main():
             if wrong:
                 student_lp = reply_logprobs(reference, [(prompts[i], tokens) for _, i, tokens, _, _ in wrong])
                 teacher_lp = reply_logprobs(reference, [(teacher, tokens) for _, _, tokens, _, teacher in wrong])
+                base = None
+                if cfg.credit_debias:  # this step's replies count toward the baseline they're corrected by
+                    debias *= cfg.credit_decay
+                    for (s_i, i, tokens, _, _), p, q in zip(wrong, student_lp, teacher_lp):
+                        sampled = np.array(replies[i]["sampled"], bool)
+                        t, d = np.array(tokens)[sampled], (q - p)[sampled]
+                        np.add.at(debias[2], t, d)
+                        np.add.at(debias[3], t, 1)
+                        if sequences[s_i][2] > 0:
+                            np.add.at(debias[0], t, d)
+                            np.add.at(debias[1], t, 1)
+                    base = np.where(debias[1] >= 5, debias[0] / np.maximum(debias[1], 1e-9),
+                                    np.where(debias[3] >= 5, debias[2] / np.maximum(debias[3], 1e-9), 0.0))
                 for (s_i, i, tokens, keep, _), p, q in zip(wrong, student_lp, teacher_lp):
                     ids, trained, advantage = sequences[s_i]
-                    factor = credit_weights(q - p, keep, cfg.credit_lambda, right=advantage > 0)
+                    delta = q - p if base is None else q - p - base[np.array(tokens)]
+                    factor = credit_weights(delta, keep, cfg.credit_lambda, right=advantage > 0)
                     per_id = [advantage] * len(ids)
                     for j, f in enumerate(factor):
                         per_id[len(prompts[i]) + j] = advantage * f
