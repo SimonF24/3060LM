@@ -1417,6 +1417,22 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   isn't enough; it has to be zero. `--credit_center` makes it zero by construction: it subtracts each token type's
   mean extra term (token advantage minus its reply's) over the step's trained tokens, so each type's net push is
   plain GRPO's and credit only moves blame between occurrences of the same token.
+- **Centering doesn't save it, and a shuffled control shows the teacher's signal is the cause.**
+
+  | run (all λ=1, symmetric, debiased, format guard) | outcome | step 50 GSM8K / SVAMP | step 100 GSM8K / SVAMP |
+  |---|---|---:|---:|
+  | `rl-credit-centered-l1` (`--credit_center`) | guard stop at step 20 (66% ending, 182 tokens) | | 5.3 / 7.1 at step 20 |
+  | `rl-credit-shuffled-l1` (centered, delta shuffled within each reply) | healthy all 100 steps (1.0 calls, 99-100% ending) | 39.2 / 55.6 | 40.6 / 52.6 |
+  | plain GRPO, rerun | | 38.5 / 57.1 | 40.3 / 54.5 |
+
+  With every token type's net push equal to plain GRPO's, the real signal still collapsed by step 20. The same
+  multipliers with the teacher's information removed (each reply's delta shuffled among its judged tokens) trained
+  like plain GRPO, within noise at both evals. So neither the reweighting's size nor its effect on token
+  frequencies is the problem; where the teacher puts credit is. A guess at the mechanism, untested: the credit pulls
+  every reply toward continuations the reference makes likely, which is a pull toward the reference's step-by-step
+  form at the level of whole contexts (the repeated `total = total + x` lines look like a prose solution's
+  running sums), and nothing per-token can cancel that. If so, the reference has to be in the reply's own format:
+  TinyGSM's problems come with Python solutions in exactly the form the model writes.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of

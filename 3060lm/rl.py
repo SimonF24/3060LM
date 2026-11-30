@@ -111,6 +111,9 @@ class RLConfig:
     # trained tokens, so every token type's net push is exactly plain GRPO's and credit only moves blame between
     # occurrences of the same token. Three runs without it collapsed from drift on common tokens (RESULTS.md)
     credit_center: bool = False
+    # Control: shuffle delta among each reply's judged tokens, so the multipliers keep their distribution but carry
+    # no information about which token is which
+    credit_shuffle: bool = False
     # Format guard: stop when Python calls per reply or the share of replies that end stay below these for
     # guard_steps steps in a row (a collapsing run, rl-credit-l1 and rl-credit-nofence-l1); 0 turns it off
     guard_calls: float = 0.0
@@ -299,6 +302,7 @@ def main():
     solutions = gsm8k_solutions() if cfg.credit_lambda > 0 else {}
     # Running per-token sums for credit_debias: delta and count, in right replies and in all replies
     debias = np.zeros((4, model_cfg.vocab_size))
+    shuffle_rng = np.random.default_rng([cfg.seed, 7])
     # With several tasks, QA, code and TinyGSM take their fractions of each step's problems and the first task the rest
     per_step = {tasks[0]: cfg.problems}
     if len(tasks) > 1:
@@ -462,6 +466,9 @@ def main():
                 for (s_i, i, tokens, keep, _), p, q in zip(wrong, student_lp, teacher_lp):
                     ids, trained, advantage = sequences[s_i]
                     delta = q - p if base is None else q - p - base[np.array(tokens)]
+                    if cfg.credit_shuffle:
+                        delta = delta.copy()
+                        delta[keep] = shuffle_rng.permutation(delta[keep])
                     factor = credit_weights(delta, keep, cfg.credit_lambda, right=advantage > 0)
                     per_id = [advantage] * len(ids)
                     for j, f in enumerate(factor):
