@@ -1389,7 +1389,7 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   fix has to keep each token type's net credit change near zero across the batch (center the extra blame per token
   type, or reweight right replies' tokens symmetrically), and confining the reweighting to digits and operators
   would make it worse.
-- What could still work, untested: balance the extra blame per token type as above
+- What could still work, untested: balance the extra blame per token type as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
   these need a guard on format drift (calls per reply, replies that end) before an eval would notice.
