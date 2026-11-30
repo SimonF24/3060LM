@@ -1406,6 +1406,17 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   +0.044 to +0.118, ` result` +0.007 to +0.085, operators as a whole +0.4 to +1.9 per 1,000 tokens. Debiased wrong-only
   halves the raw rule's change but keeps ` /` at -0.12. The baseline here is in-sample (the same batch it corrects); in
   training it would come from a running mean, so noisier.
+- **Debiased symmetric credit collapsed too, by repetition** (`rl-credit-sym-debias-l1`: `--credit_symmetric
+  --credit_debias`, running baseline with decay 0.9). Healthy to step 18 (reward +0.23 to +0.38, ~90 tokens, 1.0
+  calls), then reward fell to +0.06 and replies grew to 190 tokens; the format guard stopped it at step 23 (62% of
+  replies ending), GSM8K 3.6% / SVAMP 6.4%. Its samples repeat a line (`total = total + 48` nine times, then
+  garbage). That is the upward drift the balance check showed on ` +` and ` result`. Three rules, three imbalances on
+  common tokens (the fence down, ` /` and ` (` down, ` +` and ` result` up), three collapses within about 20 steps:
+  plain GRPO's per-token-type balance holds exactly in expectation, any reweighting correlated with token identity
+  breaks it, and the imbalance compounds because common tokens appear many times in every reply. Making it smaller
+  isn't enough; it has to be zero. `--credit_center` makes it zero by construction: it subtracts each token type's
+  mean extra term (token advantage minus its reply's) over the step's trained tokens, so each type's net push is
+  plain GRPO's and credit only moves blame between occurrences of the same token.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of

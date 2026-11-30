@@ -107,6 +107,10 @@ class RLConfig:
     # a token's form (' (' in code, which GSM8K's prose rarely uses) cancels, and only how this reply differs is left
     credit_debias: bool = False
     credit_decay: float = 0.9
+    # Center the credit's extra term (token advantage minus its reply's advantage) per token type over the step's
+    # trained tokens, so every token type's net push is exactly plain GRPO's and credit only moves blame between
+    # occurrences of the same token. Three runs without it collapsed from drift on common tokens (RESULTS.md)
+    credit_center: bool = False
     # Format guard: stop when Python calls per reply or the share of replies that end stay below these for
     # guard_steps steps in a row (a collapsing run, rl-credit-l1 and rl-credit-nofence-l1); 0 turns it off
     guard_calls: float = 0.0
@@ -422,7 +426,7 @@ def main():
             t1 = time.perf_counter()
             # Wrong math replies (and right ones with credit_symmetric), judged on the tokens the model sampled before
             # the final '####'
-            wrong = []
+            wrong, plain_adv = [], {}
             for s_i, (i, advantage) in enumerate((i, a) for i, a in enumerate(advantages) if a != 0):
                 task, question, _ = batch[i // cfg.group]
                 if (advantage < 0 or cfg.credit_symmetric) and task == "math" and question in solutions:
@@ -463,8 +467,24 @@ def main():
                     for j, f in enumerate(factor):
                         per_id[len(prompts[i]) + j] = advantage * f
                     sequences[s_i] = (ids, trained, per_id)
+                    plain_adv[s_i] = advantage
                     if keep.sum() >= 3:
                         blamed.append(float(factor[keep].max()))
+            if cfg.credit_center:
+                extra_sum, n_uses = np.zeros(model_cfg.vocab_size), np.zeros(model_cfg.vocab_size)
+                for s_i, (ids, trained, advantage) in enumerate(sequences):
+                    flags = np.array(trained, bool)
+                    tok_ids = np.array(ids)[flags]
+                    np.add.at(n_uses, tok_ids, 1)
+                    if isinstance(advantage, list):
+                        np.add.at(extra_sum, tok_ids, np.array(advantage)[flags] - plain_adv[s_i])
+                mean_extra = extra_sum / np.maximum(n_uses, 1)
+                for s_i, (ids, trained, advantage) in enumerate(sequences):
+                    if isinstance(advantage, list):
+                        centered = [a - mean_extra[x] if f else a for a, x, f in zip(advantage, ids, trained)]
+                    else:
+                        centered = [advantage - mean_extra[x] if f else advantage for x, f in zip(ids, trained)]
+                    sequences[s_i] = (ids, trained, centered)
             credit_s = time.perf_counter() - t1
             writer.add_scalar("train/credit_replies", len(wrong), step + 1)
             writer.add_scalar("train/credit_s", credit_s, step + 1)

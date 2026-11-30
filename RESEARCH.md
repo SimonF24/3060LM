@@ -148,6 +148,22 @@ logging. In order:
    now), dropping groups whose replies all get the same reward and sampling more to fill the batch (DAPO's dynamic
    sampling; about 40% of groups give no signal here), and a KL-penalty sweep (kl_beta exists, used only in the first
    model's reading test). The question: does better RL get past the 50-step plateau, or is the plateau the model's?
+   Also a reward variant, low priority: a group-relative length reward (shorter among a group's correct replies
+   scores higher, as in Kimi k1.5) instead of a fixed per-token penalty, since it needs no λ and keeps its pull as
+   replies shrink. Our math replies are already ~85 tokens, mostly the program, so there's little to gain here.
+8. **Self-play with a verifiable game.** AlphaZero's game was the task and its rules picked the winner; for an LM the
+   game has to be checkable without a judge and transfer to the task. Design rule: self-play adds something only when
+   one player's output is the other's input. A race to solve the same problem (fewest tokens, say) has no interaction,
+   so it collapses to a fixed objective and is just GRPO's group baseline. Pure zero-sum proposer-solver games
+   degenerate (the proposer poses impossible tasks) unless constrained: Absolute Zero (2025) rewards the proposer for
+   tasks the solver gets right about half the time. First version to try, the planted-bug game: a saboteur makes one
+   edit (a number or operator) to a correct Python solution of a GSM8K-style problem, execution confirms the answer
+   changes, and a detective must point to the edit. Zero-sum and checkable, the one-edit-that-changes-the-output rule
+   keeps the saboteur honest, and the detective learns error localization, so it could replace the
+   reference-conditioned teacher of item 6 as a per-token critic. Even random checked edits give the detective a
+   supervised task, so it degrades gracefully at 84M. Others: proposer-solver on code output prediction (codegen.py),
+   coder against tester. Related: debate (Irving et al. 2018), SPIN (2024), SPAG/adversarial taboo (2024), SPIRAL
+   (2025), prover-verifier games (2024); the gains reported are on models of billions of parameters.
 
 ## Retrieval instead of memorization
 
