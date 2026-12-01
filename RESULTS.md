@@ -1477,6 +1477,21 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   absent from the reference is the mismatch a copying teacher detects, while the Monte Carlo drop measures cause (a
   wrong operator in a line of familiar numbers, or a legitimate new intermediate value, splits the two). Planted bugs
   in correct replies would give exact error lines.
+- **With the wrong line known, Monte Carlo finds it and the teacher mostly doesn't** (`planted_bug_study.py`: one
+  edit to one assignment line of a correct reply's program, kept if the output changes; tool output and answer
+  rewritten; 8 continuations per line start).
+
+  | planted bug (200 each) | Monte Carlo (largest drop) | teacher (lowest-z token's line) | chance | success rate just before / after the line |
+  |---|---:|---:|---:|---:|
+  | a number made unfamiliar (n+1) | **96.0%** | 27.0% | 16.9% | 74.4% / 0.5% |
+  | an operator swapped (`*`↔`/`, `+`↔`-`) | **87.5%** | 40.5% | 16.9% | 78.8% / 2.1% |
+
+  The success rate falls off a cliff at the bad line, so the largest drop finds it. The teacher is weak even on the
+  unfamiliar numbers, so its edge on natural replies above came from the yardstick. Planted bugs flatter Monte
+  Carlo, being single faults in otherwise correct programs; natural wrong replies often fail from the first line
+  (13% with no drop, 31% mean starting success). 19,600 rollouts in 143 s. For training, a binary search for the
+  drop (about 3 cuts instead of 6) with 4 continuations each would cost about 12 rollouts per wrong reply, roughly
+  25-30 s more per step.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
