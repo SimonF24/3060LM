@@ -215,6 +215,7 @@ DISTILL_TEMPLATES = {  # privileged context for the distillation teacher: (syste
     "system": ("The correct answer to the user's problem is {answer:g}.", "{question}"),
     "prose": (None, CREDIT_PROMPT),
     "prose_code": (None, CODE_PROMPT),  # the prose solution, and that the reply will be a Python function
+    "placebo": (None, "{question}\n\nThis is a math word problem."),  # control: extra context, no information
 }
 
 
@@ -302,8 +303,12 @@ def mc_line_credit(model, tokenizer, cfg, batch, prompts, replies, advantages, s
         prompts_k = [prompts[c["i"]] + replies[c["i"]]["tokens"][:c["cuts"][j]] for c, j in requests for _ in range(cfg.mc_k)]
         if not prompts_k:
             return
+        # Padded to whole batches: generate keeps a full-context KV cache and graphs for every batch size it sees, so
+        # a new remainder each step piled up caches until training ran out of memory (rl-mc-a05, step 44)
+        n_real = len(prompts_k)
+        prompts_k += [prompts_k[0]] * (-n_real % cfg.gen_batch)
         outs = generate(model, prompts_k, 200, temperature=cfg.temperature, top_k=0, batch_size=cfg.gen_batch,
-                        tokenizer=tokenizer, details=True)
+                        tokenizer=tokenizer, details=True)[:n_real]
         for n, (c, j) in enumerate(requests):
             prefix = replies[c["i"]]["tokens"][:c["cuts"][j]]
             c["values"][j] = float(np.mean([program_right(tokenizer.decode(prefix + outs[n * cfg.mc_k + r]["tokens"]),

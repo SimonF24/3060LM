@@ -1492,6 +1492,18 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   (13% with no drop, 31% mean starting success). 19,600 rollouts in 143 s. For training, a binary search for the
   drop (about 3 cuts instead of 6) with 4 continuations each would cost about 12 rollouts per wrong reply, roughly
   25-30 s more per step.
+- **Distillation teachers screened on planted bugs** (`distill_screen.py`, 150 number and 150 operator bugs). Margins at
+  the bug's first token (original minus planted, teacher vs student) favor the student for every informative context,
+  and stay negative against a placebo context ("This is a math word problem.", KL to the student 0.009); but the
+  placebo shifts the distribution a tenth as much as the informative contexts (0.04-0.14), and a bigger shift lowers
+  the student's own sampled tokens by regression alone, so the margins need a wrong-information control (the same
+  template with a wrong answer or another problem's solution) to read. Focus (KL at the bug over KL at other
+  positions; no sampling bias, since it compares whole distributions): the answer-only templates 0.08-0.20, so the
+  teacher told the answer changes its predictions 5-10x less at the bug than elsewhere, and distilling toward it would
+  pull mostly where nothing is wrong; prose 1.76 and prose_code 2.22 on operator bugs (0.12 and 0.26 on number bugs).
+- **Monte Carlo credit run, first attempt** (`rl-mc-a05`, α=0.5): healthy to step 43 (reward +0.29 to +0.44, ~100
+  tokens, 95-97% ending), then out of GPU memory: generate keeps a full-context KV cache and decode graphs for each
+  batch size it sees, and each step's rollout count left a new remainder. Fixed by padding rollouts to whole batches.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of

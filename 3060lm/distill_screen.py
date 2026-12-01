@@ -5,7 +5,8 @@ start checkpoint with privileged context) prefer the original token over the pla
 same model, question only) does? And how hard does the teacher pull elsewhere, where nothing is wrong?
 
 Per template: share of bugs where the teacher's log-prob margin (original minus planted token) beats the student's,
-and the mean margin gain; the reverse KL(student || teacher) at the bug position, and its mean over the other judged
+and the mean margin gain, and the same against the placebo context (as much extra text, no information), the fair
+baseline since the correct replies were sampled from the student; the reverse KL(student || teacher) at the bug position, and its mean over the other judged
 positions of the correct replies (the pull where there's nothing to fix: style, shortcuts, noise). A useful teacher
 has a large margin gain and a high ratio of KL at the bug to KL elsewhere.
 
@@ -77,22 +78,27 @@ def main():
     print({k: sum(c[0] == k for c in cases) for k in ["number", "operator"]}, "planted bugs", flush=True)
 
     student = log_dists(model, [(prompts[i], orig) for _, i, orig, _, _ in cases])
+    # The correct replies were sampled from the student, which inflates its margins on them, so any change of context
+    # lowers them; the placebo (as much extra context, no information) is the fair baseline for a teacher
+    placebo = log_dists(model, [(teacher_prompt(tok, "placebo", pool[i // group][0], pool[i // group][1]), orig)
+                                for _, i, orig, _, _ in cases])
     result = {"checkpoint": checkpoint, "cases": len(cases)}
     for template in DISTILL_TEMPLATES:
         teacher = log_dists(model, [(teacher_prompt(tok, template, pool[i // group][0], pool[i // group][1],
                                                     pool[i // group][2]), orig) for _, i, orig, _, _ in cases])
         rows = {"number": [], "operator": []}
-        for (kind, i, orig, diff, bad), ls, lt in zip(cases, student, teacher):
-            ls, lt = ls.float(), lt.float()
+        for (kind, i, orig, diff, bad), ls, lt, lp in zip(cases, student, teacher, placebo):
+            ls, lt, lp = ls.float(), lt.float(), lp.float()
             margin_s = (ls[diff, orig[diff]] - ls[diff, bad]).item()
             margin_t = (lt[diff, orig[diff]] - lt[diff, bad]).item()
+            margin_p = (lp[diff, orig[diff]] - lp[diff, bad]).item()
             kl = (ls.exp() * (ls - lt)).sum(-1)  # reverse KL(student || teacher) per position
             text = tok.decode(orig)
             cut = text.find("####")
             n_judged = len(tok.encode(text[:cut]).ids) if cut >= 0 else len(orig)
             others = [j for j in range(n_judged) if j != diff]
             rows[kind].append((margin_t > margin_s, margin_t - margin_s, kl[diff].item(),
-                               kl[others].mean().item() if others else 0.0))
+                               kl[others].mean().item() if others else 0.0, margin_t > margin_p, margin_t - margin_p))
         result[template] = {}
         for kind, r in rows.items():
             a = np.array(r)
@@ -100,7 +106,9 @@ def main():
                                       "margin_gain": round(float(a[:, 1].mean()), 3),
                                       "kl_at_bug": round(float(a[:, 2].mean()), 4),
                                       "kl_elsewhere": round(float(a[:, 3].mean()), 4),
-                                      "focus": round(float(a[:, 2].mean() / max(a[:, 3].mean(), 1e-9)), 2)}
+                                      "focus": round(float(a[:, 2].mean() / max(a[:, 3].mean(), 1e-9)), 2),
+                                      "beats_placebo": round(float(a[:, 4].mean()), 3),
+                                      "margin_vs_placebo": round(float(a[:, 5].mean()), 3)}
         print(template, json.dumps(result[template]), flush=True)
     with open(ROOT / "results/credit_study.jsonl", "a") as f:
         f.write(json.dumps({"study": "distill_screen", **result}) + "\n")
