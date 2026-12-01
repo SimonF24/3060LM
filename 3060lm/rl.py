@@ -122,6 +122,14 @@ class RLConfig:
     # Right replies keep a flat advantage. 0 is plain GRPO
     mc_alpha: float = 0.0
     mc_k: int = 4
+    # On-policy distillation toward the model told the answer (RESULTS.md, token-level credit): adds distill_beta times
+    # the reverse KL, sum over the vocabulary of p (log p - log q), between the policy p (the question alone) and a
+    # frozen copy of the initial model q given privileged context (distill_template), at the chosen positions of each
+    # math reply's sampled tokens: "judged" (all, before the final '####'), "numops" (digits and + - * /), or
+    # "mc_line" (the line Monte Carlo blames, wrong replies only). 0 turns it off
+    distill_beta: float = 0.0
+    distill_template: str = "answer"
+    distill_positions: str = "judged"
     guard_calls: float = 0.0
     guard_ended: float = 0.0
     guard_steps: int = 3
@@ -198,6 +206,24 @@ CREDIT_PROMPT = "{question}\n\nA correct solution, for reference:\n{solution}"  
 # The same, telling the teacher the reply will be Python, so code's form isn't what it objects to
 CODE_PROMPT = ("{question}\n\nA correct solution in words, for reference:\n{solution}\n\n"
                "Solve it by writing a Python function that computes the answer.")
+
+
+DISTILL_TEMPLATES = {  # privileged context for the distillation teacher: (system message, user message)
+    "answer": (None, "{question}\n\nThe correct answer is {answer:g}."),
+    "hint": (None, "{question} (Answer: {answer:g})"),
+    "check": (None, "{question}\n\nCheck your work: the answer should be {answer:g}."),
+    "system": ("The correct answer to the user's problem is {answer:g}.", "{question}"),
+    "prose": (None, CREDIT_PROMPT),
+    "prose_code": (None, CODE_PROMPT),  # the prose solution, and that the reply will be a Python function
+}
+
+
+def teacher_prompt(tokenizer, template: str, question: str, answer: float, solution: str = "") -> list[int]:
+    system, user = DISTILL_TEMPLATES[template]
+    fields = {"question": question, "answer": answer, "solution": solution}
+    messages = ([{"role": "system", "content": system.format(**fields)}] if system else []) + \
+        [{"role": "user", "content": user.format(**fields)}]
+    return prompt_ids(tokenizer, messages)
 
 
 def gsm8k_solutions() -> dict[str, str]:
@@ -298,7 +324,7 @@ def mc_line_credit(model, tokenizer, cfg, batch, prompts, replies, advantages, s
                 c["lo"] = mid
             else:
                 c["hi"] = mid
-    blamed_lines = []
+    blamed_lines, spans = [], {}
     for c in live:
         i, tokens, cuts = c["i"], replies[c["i"]]["tokens"], c["cuts"]
         cut = len(tokens)
@@ -320,14 +346,15 @@ def mc_line_credit(model, tokenizer, cfg, batch, prompts, replies, advantages, s
             per_id[len(prompts[i]) + j] = advantage * f
         sequences[c["s_i"]] = (ids, trained, per_id)
         blamed_lines.append(c["lo"] / (len(cuts) - 1))
+        spans[c["s_i"]] = (cuts[c["lo"]], cuts[c["lo"] + 1])
     stats = {"replies": len(cands), "blamed": len(blamed_lines), "rollouts": rollouts,
              "start_value": float(np.mean([c["values"][0] for c in cands])) if cands else 0.0,
              "blamed_position": float(np.mean(blamed_lines)) if blamed_lines else 0.0}
-    return sequences, stats
+    return sequences, stats, spans
 
 
 def policy_loss(model, batch: list[tuple[list[int], list[int], float]], n_tokens: int, reference=None,
-                kl_beta: float = 0.0) -> torch.Tensor:
+                kl_beta: float = 0.0, distill: dict | None = None, distill_beta: float = 0.0):
     """
     batch holds (token ids, trained flags per id, advantage: one per sequence, or one per id). Returns the summed advantage-weighted negative
     log-probability of the trained tokens, divided by n_tokens (the trained tokens in the whole step). With a
@@ -355,7 +382,31 @@ def policy_loss(model, batch: list[tuple[list[int], list[int], float]], n_tokens
         log_ratio = ref_logp - logp
         kl = torch.exp(log_ratio) - log_ratio - 1
         loss = loss + kl_beta * (kl * trained[:, 1:].cuda().flatten()).sum() / n_tokens
-    return loss
+    distill_sum = 0.0
+    rows = [(r, distill[id(ids)]) for r, (ids, _, _) in enumerate(batch) if distill and id(ids) in distill]
+    if rows and distill_beta > 0:
+        # distill[id(ids)] = (teacher prefix ids, prompt length, positions t in ids whose token is distilled). The
+        # policy's distribution for token t is its logits at t - 1; the teacher's, on teacher prefix + reply, at
+        # len(prefix) + (t - prompt length) - 1
+        twidth = max(len(tp) + len(batch[r][0]) - plen for r, (tp, plen, _) in rows)
+        tx = torch.full((len(rows), twidth), PAD, dtype=torch.long)
+        for n, (r, (tp, plen, _)) in enumerate(rows):
+            seq = tp + batch[r][0][plen:]
+            tx[n, :len(seq)] = torch.tensor(seq)
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+            t_logits = reference(tx[:, :-1].cuda())
+        s_rows, s_pos, t_rows, t_pos = [], [], [], []
+        for n, (r, (tp, plen, positions)) in enumerate(rows):
+            for t in positions:
+                s_rows.append(r); s_pos.append(t - 1)
+                t_rows.append(n); t_pos.append(len(tp) + t - plen - 1)
+        if s_rows:
+            log_p = F.log_softmax(logits[s_rows, s_pos].float(), -1)
+            log_q = F.log_softmax(t_logits[t_rows, t_pos].float(), -1)
+            kl = (log_p.exp() * (log_p - log_q)).sum(-1)
+            loss = loss + distill_beta * kl.sum() / n_tokens
+            distill_sum = kl.sum().item()
+    return loss, distill_sum
 
 
 def main():
@@ -372,13 +423,13 @@ def main():
     print(f"{cfg.name}: {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M parameters from {cfg.init}")
     optimizers = build_optimizers(model, cfg)
     reference = None
-    if cfg.kl_beta > 0 or cfg.credit_lambda > 0:  # a frozen copy of the initial model
+    if cfg.kl_beta > 0 or cfg.credit_lambda > 0 or cfg.distill_beta > 0:  # a frozen copy of the initial model
         reference = Transformer(model_cfg).cuda()
         reference.load_state_dict(ckpt["model"])
         reference.eval().requires_grad_(False)
 
     tasks = cfg.tasks.split(",")
-    solutions = gsm8k_solutions() if cfg.credit_lambda > 0 else {}
+    solutions = gsm8k_solutions() if cfg.credit_lambda > 0 or cfg.distill_beta > 0 else {}
     # Running per-token sums for credit_debias: delta and count, in right replies and in all replies
     debias = np.zeros((4, model_cfg.vocab_size))
     shuffle_rng = np.random.default_rng([cfg.seed, 7])
@@ -577,13 +628,43 @@ def main():
             if blamed:
                 writer.add_scalar("train/credit_max_factor", float(np.mean(blamed)), step + 1)
         mc_s, mc_stats = 0.0, None
-        if cfg.mc_alpha > 0:
+        mc_spans = {}
+        if cfg.mc_alpha > 0 or (cfg.distill_beta > 0 and cfg.distill_positions == "mc_line"):
             t1 = time.perf_counter()
-            sequences, mc_stats = mc_line_credit(model, tokenizer, cfg, batch, prompts, replies, advantages, sequences)
+            sequences, mc_stats, mc_spans = mc_line_credit(model, tokenizer, cfg, batch, prompts, replies, advantages, sequences)
             mc_s = time.perf_counter() - t1
             writer.add_scalar("train/mc_s", mc_s, step + 1)
             for key, v in mc_stats.items():
                 writer.add_scalar(f"train/mc_{key}", v, step + 1)
+
+        distill_info = {}  # id(ids) -> (teacher prefix, prompt length, distilled positions in ids)
+        if cfg.distill_beta > 0:
+            NUMOPS = {" +", " -", " *", " /", "+", "-", "*", "/"}
+            for s_i, i in enumerate(i for i, a in enumerate(advantages) if a != 0):
+                task, question, answer = batch[i // cfg.group]
+                if task not in ("math", "tinygsm"):
+                    continue
+                tokens = replies[i]["tokens"]
+                cut = len(tokens)
+                for j in range(len(tokens) - 1, -1, -1):
+                    if "####" in tokenizer.decode(tokens[j:]):
+                        cut = j
+                        break
+                pieces = [tokenizer.decode([x]) for x in tokens]
+                picked = [j for j in range(cut) if replies[i]["sampled"][j]
+                          and not any(m in pieces[j] for m in ("```", "<<"))]
+                if cfg.distill_positions == "numops":
+                    picked = [j for j in picked if pieces[j].strip().isdigit() or pieces[j] in NUMOPS]
+                elif cfg.distill_positions == "mc_line":
+                    span = mc_spans.get(s_i)
+                    picked = [j for j in picked if span and span[0] <= j < span[1]]
+                if not picked:
+                    continue
+                if cfg.distill_template == "prose" and question not in solutions:
+                    continue
+                tp = teacher_prompt(tokenizer, cfg.distill_template, question, float(answer), solutions.get(question, ""))
+                ids = sequences[s_i][0]
+                distill_info[id(ids)] = (tp, len(prompts[i]), [len(prompts[i]) + j for j in picked])
 
         model.train()
         n_tokens = sum(sum(trained) for _, trained, _ in sequences)
@@ -597,10 +678,15 @@ def main():
                 batches[-1].append(seq)
             else:
                 batches.append([seq])
+        distill_kl, distill_n = 0.0, sum(len(v[2]) for v in distill_info.values())
         for micro in batches:
-            loss = policy_loss(model, micro, n_tokens, reference, cfg.kl_beta)
+            loss, kl_part = policy_loss(model, micro, n_tokens, reference, cfg.kl_beta, distill_info, cfg.distill_beta)
             loss.backward()
             loss_sum += loss.item()
+            distill_kl += kl_part
+        if distill_n:
+            writer.add_scalar("train/distill_kl", distill_kl / distill_n, step + 1)
+            writer.add_scalar("train/distill_positions", distill_n, step + 1)
         rl_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip).item() if sequences else 0.0
         replay_sum = None
         if replay is not None:
@@ -641,6 +727,23 @@ def main():
         lengths = [len(r["tokens"]) for r in replies]
         calls = sum(tokenizer.decode(r["tokens"]).count("<<") + tokenizer.decode(r["tokens"]).count("\n>>> ")
                     for r in replies) / len(replies)
+        # Shortcut watch for distillation from a teacher told the answer: math replies whose program assigns a literal
+        # number found in neither the question nor an earlier line (a hard-coded result instead of a computed one)
+        from credit_study import numbers as text_numbers
+        consts = []
+        for i, r in enumerate(replies):
+            task, question, _ = batch[i // cfg.group]
+            if task not in ("math", "tinygsm"):
+                continue
+            seen, hard = text_numbers(question), False
+            for line in tokenizer.decode(r["tokens"]).split("####")[0].split("\n"):
+                lit = re.fullmatch(r"\s*\w+\s*=\s*(-?\d[\d,]*\.?\d*)\s*", line)
+                if lit and text_numbers(lit.group(1)) - seen:
+                    hard = True
+                seen |= text_numbers(line)
+            consts.append(hard)
+        if consts:
+            writer.add_scalar("train/hardcoded_share", float(np.mean(consts)), step + 1)
         writer.add_scalar("train/reward", mean_reward, step + 1)
         writer.add_scalar("train/groups_with_signal", signal, step + 1)
         writer.add_scalar("train/reply_tokens", sum(lengths) / len(lengths), step + 1)
