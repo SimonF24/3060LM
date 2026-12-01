@@ -1442,6 +1442,14 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   gives AUROC 0.71 and 13.3% (chance 5.4%), and the answer alone 0.61 and 12.4% with less style bias (mean |z| in
   right replies 0.16 vs 0.25), since there is no text to copy; on TinyGSM the answer alone is at chance (6.9%). An
   84M teacher can compare against a reference but not check a step, which points to a stronger teacher.
+- **A stronger outside teacher is worse** (`credit_teacher_study.py`: SmolLM2-1.7B base, delta computed inside it on
+  its own tokens and spread onto ours by character overlap; the same 720 GSM8K replies). With the prose reference:
+  AUROC 0.61 against our 84M model's 0.71, and a wrong reply's most-blamed token is an unfamiliar number 9.7% of the
+  time against our 13.3% (chance 5.4%). Its style bias is larger (mean |z| in right replies 0.42 vs 0.25) and its
+  outcome signal smaller (0.10 vs 0.17): it blames indentation, `():` and digits alike. Answer-only is inverted
+  (AUROC 0.41) and blames `python`, `def` and `>>>`. A base model that never saw the chat-plus-tool format mostly reacts
+  to the context changing which format it expects; the self-teacher shares the reply's format by construction, which
+  is worth more here than 20x the parameters. 0.17 s per reply (three passes), about 50 s a training step.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
