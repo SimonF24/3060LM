@@ -1519,6 +1519,22 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   +1 to +3 and GSM8K's -1 to -1.5 at step 100 are within noise. Unlike every teacher-based rule it doesn't collapse,
   consistent with it measuring cause rather than resemblance; but moving half of a wrong reply's blame onto the
   right line doesn't buy accuracy in 100 steps here. 63.4 min against 45 for the plain rerun under the same CPU load.
+- **Wrong-information control for the distillation teachers** (`distill_screen.py --wrong`, 150 planted bugs of each
+  kind, the variable kind a reference swapped for another variable defined earlier). Each template with this
+  problem's information against the same template with the next problem's; at the bug's first token, how often the
+  margin (original minus planted token) is larger with the right information, and by how much on average:
+
+  | teacher | numbers | operators | variables |
+  |---|---:|---:|---:|
+  | answer only | 47% (+0.11) | 51% (+0.01) | 49% (-0.02) |
+  | prose solution | 50% (+0.35) | **64% (+0.67)** | 42% (-0.23) |
+  | prose solution + "write a Python function" | 49% (+0.45) | **68% (+0.63)** | 45% (-0.06) |
+
+  The answer alone carries no information the model uses at the bug: right and wrong answers give the same margins.
+  The prose solution helps on operators, a little on average on numbers (a few large gains among as many small
+  losses), and not on variable swaps, where the right solution does slightly worse than another problem's. In all
+  three, the teacher's top token at the bug is the original one 83-100% of the time with either information, since
+  the student already prefers it in a correct reply's context.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
