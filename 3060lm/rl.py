@@ -125,7 +125,8 @@ class RLConfig:
     # On-policy distillation toward the model told the answer (RESULTS.md, token-level credit): adds distill_beta times
     # the reverse KL, sum over the vocabulary of p (log p - log q), between the policy p (the question alone) and a
     # frozen copy of the initial model q given privileged context (distill_template), at the chosen positions of each
-    # math reply's sampled tokens: "judged" (all, before the final '####'), "numops" (digits and + - * /), or
+    # math reply's sampled tokens: "judged" (all, before the final '####'), "numops" (digits and + - * /), "ops"
+    # (+ - * / only), or
     # "mc_line" (the line Monte Carlo blames, wrong replies only). 0 turns it off
     distill_beta: float = 0.0
     distill_template: str = "answer"
@@ -660,6 +661,8 @@ def main():
                           and not any(m in pieces[j] for m in ("```", "<<"))]
                 if cfg.distill_positions == "numops":
                     picked = [j for j in picked if pieces[j].strip().isdigit() or pieces[j] in NUMOPS]
+                elif cfg.distill_positions == "ops":
+                    picked = [j for j in picked if pieces[j] in NUMOPS]
                 elif cfg.distill_positions == "mc_line":
                     span = mc_spans.get(s_i)
                     picked = [j for j in picked if span and span[0] <= j < span[1]]

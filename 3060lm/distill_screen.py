@@ -11,6 +11,7 @@ positions of the correct replies (the pull where there's nothing to fix: style, 
 has a large margin gain and a high ratio of KL at the bug to KL elsewhere.
 
 Usage: python distill_screen.py [checkpoint] [--problems=64 --group=16 --max_replies=150]
+       python distill_screen.py --wrong=answer,prose,prose_code   # the wrong-information control instead
 """
 import json
 from pathlib import Path
@@ -83,6 +84,35 @@ def main():
     placebo = log_dists(model, [(teacher_prompt(tok, "placebo", pool[i // group][0], pool[i // group][1]), orig)
                                 for _, i, orig, _, _ in cases])
     result = {"checkpoint": checkpoint, "cases": len(cases)}
+    if "wrong" in args:
+        # Wrong-information control: the same template with the information of the next problem in the pool (its
+        # answer, its solution), so the context changes the model about as much but says nothing true about this
+        # reply. A teacher that uses the information prefers the original token over the planted one more with the
+        # right information than with the wrong one
+        for template in args["wrong"].split(","):
+            right_t = log_dists(model, [(teacher_prompt(tok, template, pool[i // group][0], pool[i // group][1],
+                                                        pool[i // group][2]), orig) for _, i, orig, _, _ in cases])
+            wrong_t = log_dists(model, [(teacher_prompt(tok, template, pool[i // group][0],
+                                                        pool[(i // group + 1) % len(pool)][1],
+                                                        pool[(i // group + 1) % len(pool)][2]), orig)
+                                        for _, i, orig, _, _ in cases])
+            rows = {"number": [], "operator": []}
+            for (kind, i, orig, diff, bad), lr, lw in zip(cases, right_t, wrong_t):
+                lr, lw = lr[diff].float(), lw[diff].float()
+                m_r, m_w = (lr[orig[diff]] - lr[bad]).item(), (lw[orig[diff]] - lw[bad]).item()
+                rows[kind].append((m_r > m_w, m_r - m_w, lr.argmax().item() == orig[diff],
+                                   lw.argmax().item() == orig[diff]))
+            result[template] = {}
+            for kind, r in rows.items():
+                a = np.array(r, dtype=float)
+                result[template][kind] = {"right_beats_wrong": round(float(a[:, 0].mean()), 3),
+                                          "margin_right_minus_wrong": round(float(a[:, 1].mean()), 3),
+                                          "top1_is_original_right": round(float(a[:, 2].mean()), 3),
+                                          "top1_is_original_wrong": round(float(a[:, 3].mean()), 3)}
+            print(template, "right vs wrong information", json.dumps(result[template]), flush=True)
+        with open(ROOT / "results/credit_study.jsonl", "a") as f:
+            f.write(json.dumps({"study": "distill_screen_wrong_info", **result}) + "\n")
+        return
     for template in DISTILL_TEMPLATES:
         teacher = log_dists(model, [(teacher_prompt(tok, template, pool[i // group][0], pool[i // group][1],
                                                     pool[i // group][2]), orig) for _, i, orig, _, _ in cases])
