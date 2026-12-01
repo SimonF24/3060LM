@@ -1433,6 +1433,15 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   form at the level of whole contexts (the repeated `total = total + x` lines look like a prose solution's
   running sums), and nothing per-token can cancel that. If so, the reference has to be in the reply's own format:
   TinyGSM's problems come with Python solutions in exactly the form the model writes.
+- **A reference in the reply's own format is worse** (`credit_code_study.py`, start checkpoint, 64 problems × 16).
+  On TinyGSM RL problems with TinyGSM's Python solution as the reference: AUROC 0.66, and a wrong reply's most-blamed
+  token is an unfamiliar number 1.0% of the time, below the 6.6% chance; ` solution` takes the top blame in 41% of
+  wrong replies (the model writes `def solution():`, the reference `simple_math_problem`), then variable names that
+  differ from the reference's (` coverage`, ` spent`). Shown code in its own format, the 84M teacher checks the reply
+  against the reference's wording, as with a correct sibling. On GSM8K problems in the same run, the prose reference
+  gives AUROC 0.71 and 13.3% (chance 5.4%), and the answer alone 0.61 and 12.4% with less style bias (mean |z| in
+  right replies 0.16 vs 0.25), since there is no text to copy; on TinyGSM the answer alone is at chance (6.9%). An
+  84M teacher can compare against a reference but not check a step, which points to a stronger teacher.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
