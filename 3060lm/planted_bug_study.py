@@ -6,6 +6,7 @@ Our model's correct replies to GSM8K training problems get one edit in one assig
 only if the program's output changes (so the reply is now wrong because of that line):
   number    a number in the line becomes another (n+1, or n*2 for n=1), a value in neither question nor reference
   operator  one of * / + - in the line becomes its counterpart (* and /, + and -); every number stays familiar
+  variable  a reference to a variable becomes another variable defined earlier (used by distill_screen.py)
 The reply's tool output and final answer are rewritten to the edited program's output. Then:
   teacher   the line holding the lowest-z token of delta (log-prob with GSM8K's solution in the prompt minus without)
   mc        the line with the largest drop in the success rate of k continuations sampled from its start
@@ -63,6 +64,17 @@ def plant(text: str, kind: str, rng: random.Random):
             new = value * 2 if value == 1 else value + 1
             new_text = f"{new:g}"
             rhs = rhs[:m.start()] + new_text + rhs[m.end():]
+        elif kind == "variable":
+            # a reference to one variable becomes another defined earlier in the function
+            defined = [re.match(r"\s*(\w+)\s*=", lines[b]).group(1) for b in body[:body.index(n)]
+                       if re.match(r"\s*(\w+)\s*=", lines[b])]
+            spots = [m for m in re.finditer(r"\b[A-Za-z_]\w*\b", rhs) if m.group() in defined]
+            others = lambda name: [v for v in dict.fromkeys(defined) if v != name]
+            spots = [m for m in spots if others(m.group())]
+            if not spots:
+                continue
+            m = rng.choice(spots)
+            rhs = rhs[:m.start()] + rng.choice(others(m.group())) + rhs[m.end():]
         else:
             spots = [m for m in re.finditer(r"(?<=\s)[*/+\-](?=\s)", rhs)]
             if not spots:

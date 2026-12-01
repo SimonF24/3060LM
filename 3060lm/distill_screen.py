@@ -63,7 +63,7 @@ def main():
     rng = random.Random(0)
     rng.shuffle(right)
     cases = []  # (kind, reply index, original tokens, first differing position, planted token)
-    for kind in ["number", "operator"]:
+    for kind in ["number", "operator", "variable"]:
         for i in right:
             if sum(c[0] == kind for c in cases) >= max_replies:
                 break
@@ -76,7 +76,7 @@ def main():
             if diff is None:
                 continue
             cases.append((kind, i, original, diff, edited[diff]))
-    print({k: sum(c[0] == k for c in cases) for k in ["number", "operator"]}, "planted bugs", flush=True)
+    print({k: sum(c[0] == k for c in cases) for k in ["number", "operator", "variable"]}, "planted bugs", flush=True)
 
     student = log_dists(model, [(prompts[i], orig) for _, i, orig, _, _ in cases])
     # The correct replies were sampled from the student, which inflates its margins on them, so any change of context
@@ -96,7 +96,7 @@ def main():
                                                         pool[(i // group + 1) % len(pool)][1],
                                                         pool[(i // group + 1) % len(pool)][2]), orig)
                                         for _, i, orig, _, _ in cases])
-            rows = {"number": [], "operator": []}
+            rows = {"number": [], "operator": [], "variable": []}
             for (kind, i, orig, diff, bad), lr, lw in zip(cases, right_t, wrong_t):
                 lr, lw = lr[diff].float(), lw[diff].float()
                 m_r, m_w = (lr[orig[diff]] - lr[bad]).item(), (lw[orig[diff]] - lw[bad]).item()
@@ -116,7 +116,7 @@ def main():
     for template in DISTILL_TEMPLATES:
         teacher = log_dists(model, [(teacher_prompt(tok, template, pool[i // group][0], pool[i // group][1],
                                                     pool[i // group][2]), orig) for _, i, orig, _, _ in cases])
-        rows = {"number": [], "operator": []}
+        rows = {"number": [], "operator": [], "variable": []}
         for (kind, i, orig, diff, bad), ls, lt, lp in zip(cases, student, teacher, placebo):
             ls, lt, lp = ls.float(), lt.float(), lp.float()
             margin_s = (ls[diff, orig[diff]] - ls[diff, bad]).item()
