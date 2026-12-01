@@ -1450,6 +1450,24 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   (AUROC 0.41) and blames `python`, `def` and `>>>`. A base model that never saw the chat-plus-tool format mostly reacts
   to the context changing which format it expects; the self-teacher shares the reply's format by construction, which
   is worth more here than 20x the parameters. 0.17 s per reply (three passes), about 50 s a training step.
+- **Self-judged credit doesn't improve with scale in base models** (`selfcritique_scaling.py`). Each SmolLM2 base model
+  answers GSM8K and SVAMP training problems few-shot in its own prose format and judges its own answers (delta with
+  vs without the reference: GSM8K's solution, SVAMP's equation and value), on groups with both right and wrong answers.
+
+  | model | GSM8K / SVAMP accuracy | answers judged (right / wrong) | AUROC | most-blamed is an unfamiliar number (chance) |
+  |---|---:|---:|---:|---:|
+  | SmolLM2-135M (200 + 200 problems × 16) | 1.4 / 2.2% | 115 / 1,261 | 0.49 | 6.4% (15.2%) |
+  | SmolLM2-360M (200 + 200 × 16) | 1.8 / 4.3% | 198 / 2,090 | 0.52 | 8.2% (13.9%) |
+  | SmolLM2-1.7B (100 + 100 × 8) | 17.0 / 35.6% | 389 / 587 | 0.50 | 5.8% (13.9%) |
+  | our 84M model, own format (prose reference) | | 720 judged | 0.71 | 13.3% (5.4%) |
+
+  No signal at any size. The scoring works: shown the reference, 1.7B raises the reference's own log-prob from -22.7
+  to -7.4, but a copy with a wrong final number almost as much (-34.9 to -18.1). Delta measures how much an answer's
+  wording overlaps the reference, and bigger base models copy from context harder (1.7B's most-blamed tokens are
+  ` x`, `Let`, `Since`: its own words that GSM8K's reference doesn't use). Our model's 0.71 comes from writing every
+  reply in one fixed format, where overlap with the reference and correctness line up better. This says nothing
+  about trained reasoning models asked to critique explicitly, which is a different method; it does say the
+  log-prob difference itself is a copying measure, at every size tested here.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
