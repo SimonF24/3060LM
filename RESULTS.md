@@ -1535,6 +1535,20 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   losses), and not on variable swaps, where the right solution does slightly worse than another problem's. In all
   three, the teacher's top token at the bug is the original one 83-100% of the time with either information, since
   the student already prefers it in a correct reply's context.
+- **Rationalization (STaR) and self-correction don't beat resampling** (`rationalize_study.py`, start checkpoint). Of
+  300 GSM8K training problems, 78 had no right answer in 16 samples. For those, 16 more samples per condition; a
+  sample counts if its final answer and its program's output are right and the program doesn't hard-code a number:
+
+  | condition | problems with a counted sample | samples counted | final answer right (any program) | hard-coded, rejected |
+  |---|---:|---:|---:|---:|
+  | plain prompt again | **18.0%** | 1.8% | 2.2% | 1 |
+  | answer as a hint (STaR) | 15.4% | 1.1% | 9.9% | 8 |
+  | failed attempt + answer, "correct the solution" | 0.0% | 0.0% | 2.5% | 6 |
+
+  Told the answer, the model writes it after `####` four times as often, but its programs don't compute it any more
+  often: it copies the hint into the final line rather than reasoning toward it, and hard-codes it eight times. Given
+  its own failed attempt it never produces a verified correction. Sixteen fresh samples already solve 18% of the
+  never-solved problems, which plain rejection sampling (majority-vote distillation, RL) already uses.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
