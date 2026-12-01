@@ -116,6 +116,12 @@ class RLConfig:
     credit_shuffle: bool = False
     # Format guard: stop when Python calls per reply or the share of replies that end stay below these for
     # guard_steps steps in a row (a collapsing run, rl-credit-l1 and rl-credit-nofence-l1); 0 turns it off
+    # Monte Carlo line credit (RESULTS.md, planted bugs): for wrong math replies in groups with signal, binary-search
+    # the program line where the success rate of mc_k continuations falls below half its value at the program's
+    # start, then move mc_alpha of the reply's blame onto that line's tokens (the rest spread evenly; total unchanged).
+    # Right replies keep a flat advantage. 0 is plain GRPO
+    mc_alpha: float = 0.0
+    mc_k: int = 4
     guard_calls: float = 0.0
     guard_ended: float = 0.0
     guard_steps: int = 3
@@ -245,6 +251,79 @@ def credit_weights(delta: np.ndarray, keep: np.ndarray, lam: float, right: bool 
     f = np.maximum(1 + lam * (z if right else -z), 0)
     factor[keep] = f * len(f) / f.sum()
     return factor
+
+
+def mc_line_credit(model, tokenizer, cfg, batch, prompts, replies, advantages, sequences):
+    """
+    Monte Carlo line credit (cfg.mc_alpha). Values come from cfg.mc_k continuations sampled from the start of a
+    program line, scored by running the completed program; the edited program's own value (after its last line) is
+    0 for a wrong reply. With tau half the value at the program's start, a binary search finds adjacent cuts lo, lo+1
+    with value(lo) >= tau > value(lo+1), in about 1 + log2(lines) batched rounds; line lo takes mc_alpha of the
+    reply's blame. Replies whose program-start value is 0 (every continuation fails) keep a flat advantage.
+    """
+    from mc_credit_study import line_cuts, program_right
+    signal = [(s_i, i) for s_i, i in enumerate(i for i, a in enumerate(advantages) if a != 0)]
+    cands = []
+    for s_i, i in signal:
+        task, _, answer = batch[i // cfg.group]
+        if advantages[i] < 0 and task in ("math", "tinygsm"):
+            cuts = line_cuts(tokenizer, replies[i]["tokens"])
+            if len(cuts) >= 3:
+                cands.append({"s_i": s_i, "i": i, "gold": answer, "cuts": cuts, "lo": 0, "hi": len(cuts) - 1,
+                              "values": {len(cuts) - 1: 0.0}})
+
+    def measure(requests):
+        prompts_k = [prompts[c["i"]] + replies[c["i"]]["tokens"][:c["cuts"][j]] for c, j in requests for _ in range(cfg.mc_k)]
+        if not prompts_k:
+            return
+        outs = generate(model, prompts_k, 200, temperature=cfg.temperature, top_k=0, batch_size=cfg.gen_batch,
+                        tokenizer=tokenizer, details=True)
+        for n, (c, j) in enumerate(requests):
+            prefix = replies[c["i"]]["tokens"][:c["cuts"][j]]
+            c["values"][j] = float(np.mean([program_right(tokenizer.decode(prefix + outs[n * cfg.mc_k + r]["tokens"]),
+                                                          c["gold"]) for r in range(cfg.mc_k)]))
+
+    measure([(c, 0) for c in cands])
+    live = [c for c in cands if c["values"][0] > 0]
+    rollouts = len(cands) * cfg.mc_k
+    while True:
+        open_ = [c for c in live if c["hi"] - c["lo"] > 1]
+        if not open_:
+            break
+        requests = [(c, (c["lo"] + c["hi"]) // 2) for c in open_]
+        measure(requests)
+        rollouts += len(requests) * cfg.mc_k
+        for c, mid in requests:
+            if c["values"][mid] >= c["values"][0] / 2:
+                c["lo"] = mid
+            else:
+                c["hi"] = mid
+    blamed_lines = []
+    for c in live:
+        i, tokens, cuts = c["i"], replies[c["i"]]["tokens"], c["cuts"]
+        cut = len(tokens)
+        for j in range(len(tokens) - 1, -1, -1):
+            if "####" in tokenizer.decode(tokens[j:]):
+                cut = j
+                break
+        judged = np.array([j < cut and bool(replies[i]["sampled"][j]) for j in range(len(tokens))])
+        line = np.zeros(len(tokens), bool)
+        line[cuts[c["lo"]]:cuts[c["lo"] + 1]] = True
+        line &= judged
+        if not line.any():
+            continue
+        factor = np.ones(len(tokens))
+        factor[judged] = (1 - cfg.mc_alpha) + cfg.mc_alpha * line[judged] * judged.sum() / line.sum()
+        ids, trained, advantage = sequences[c["s_i"]]
+        per_id = [advantage] * len(ids)
+        for j, f in enumerate(factor):
+            per_id[len(prompts[i]) + j] = advantage * f
+        sequences[c["s_i"]] = (ids, trained, per_id)
+        blamed_lines.append(c["lo"] / (len(cuts) - 1))
+    stats = {"replies": len(cands), "blamed": len(blamed_lines), "rollouts": rollouts,
+             "start_value": float(np.mean([c["values"][0] for c in cands])) if cands else 0.0,
+             "blamed_position": float(np.mean(blamed_lines)) if blamed_lines else 0.0}
+    return sequences, stats
 
 
 def policy_loss(model, batch: list[tuple[list[int], list[int], float]], n_tokens: int, reference=None,
@@ -497,6 +576,14 @@ def main():
             writer.add_scalar("train/credit_s", credit_s, step + 1)
             if blamed:
                 writer.add_scalar("train/credit_max_factor", float(np.mean(blamed)), step + 1)
+        mc_s, mc_stats = 0.0, None
+        if cfg.mc_alpha > 0:
+            t1 = time.perf_counter()
+            sequences, mc_stats = mc_line_credit(model, tokenizer, cfg, batch, prompts, replies, advantages, sequences)
+            mc_s = time.perf_counter() - t1
+            writer.add_scalar("train/mc_s", mc_s, step + 1)
+            for key, v in mc_stats.items():
+                writer.add_scalar(f"train/mc_{key}", v, step + 1)
 
         model.train()
         n_tokens = sum(sum(trained) for _, trained, _ in sequences)
@@ -561,7 +648,7 @@ def main():
         writer.add_scalar("train/cpu_load", os.getloadavg()[0], step + 1)
         print(f"step {step + 1}/{cfg.steps} | reward {task_rewards} | groups with signal {signal}/{cfg.problems} | "
               f"tokens {sum(lengths) / len(lengths):.0f} | calls {calls:.1f} | ended {sum(r['ended'] for r in replies) / len(replies):.0%} | "
-              f"loss {loss_sum:+.4f} | " + (f"credit {len(blamed)} replies, max x{np.mean(blamed):.1f} ({credit_s:.0f}s) | " if blamed else "") + f"grad norm {rl_norm:.3f} | " + (f"replay {replay_sum:.3f} (grad norm {replay_norm:.3f}) | " if replay_sum is not None else "") + f"gen {t_gen:.0f}s train {time.perf_counter() - t0 - t_gen:.0f}s | "
+              f"loss {loss_sum:+.4f} | " + (f"mc {mc_stats['blamed']}/{mc_stats['replies']} blamed, {mc_stats['rollouts']} rollouts ({mc_s:.0f}s) | " if mc_stats else "") + (f"credit {len(blamed)} replies, max x{np.mean(blamed):.1f} ({credit_s:.0f}s) | " if blamed else "") + f"grad norm {rl_norm:.3f} | " + (f"replay {replay_sum:.3f} (grad norm {replay_norm:.3f}) | " if replay_sum is not None else "") + f"gen {t_gen:.0f}s train {time.perf_counter() - t0 - t_gen:.0f}s | "
               f"{(time.perf_counter() - t_start) / 60:.1f} min", flush=True)
 
         ended_share = sum(r["ended"] for r in replies) / len(replies)
