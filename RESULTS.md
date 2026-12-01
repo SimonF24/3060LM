@@ -1504,6 +1504,21 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
 - **Monte Carlo credit run, first attempt** (`rl-mc-a05`, α=0.5): healthy to step 43 (reward +0.29 to +0.44, ~100
   tokens, 95-97% ending), then out of GPU memory: generate keeps a full-context KV cache and decode graphs for each
   batch size it sees, and each step's rollout count left a new remainder. Fixed by padding rollouts to whole batches.
+- **Monte Carlo line credit trains stably but doesn't clearly help** (`rl-mc-a05-v2`, `--mc_alpha=0.5 --mc_k=4`,
+  rollouts padded to whole batches). Healthy all 100 steps (reward +0.33 to +0.47, 75-99 tokens, 95-100% ending);
+  a line was blamed in about two thirds of wrong replies.
+
+  | | step 50 GSM8K / SVAMP (full) | step 100 GSM8K / SVAMP (full) |
+  |---|---:|---:|
+  | Monte Carlo credit | 39.6 / 59.2 | 38.8 / 57.4 |
+  | plain GRPO, rerun | 38.5 / 57.1 | 40.3 / 54.5 |
+  | plain GRPO (rl-vote-read-r1-v3) | | 39.7 / 56.6 |
+  | shuffled credit (control) | 39.2 / 55.6 | 40.6 / 52.6 |
+
+  Standard errors are about 1.4 (GSM8K) and 1.6 (SVAMP) points and the two plain runs differ by up to 2, so SVAMP's
+  +1 to +3 and GSM8K's -1 to -1.5 at step 100 are within noise. Unlike every teacher-based rule it doesn't collapse,
+  consistent with it measuring cause rather than resemblance; but moving half of a wrong reply's blame onto the
+  right line doesn't buy accuracy in 100 steps here. 63.4 min against 45 for the plain rerun under the same CPU load.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
