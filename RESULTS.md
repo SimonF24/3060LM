@@ -1468,6 +1468,15 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   reply in one fixed format, where overlap with the reference and correctness line up better. This says nothing
   about trained reasoning models asked to critique explicitly, which is a different method; it does say the
   log-prob difference itself is a copying measure, at every size tested here.
+- **Monte Carlo prefix values** (`mc_credit_study.py`: from the start of each program line of a wrong reply, 8
+  continuations sampled and their programs run; a line's credit is the drop in success rate across it). On the same
+  GSM8K replies, 98 wrong replies with a line holding an unfamiliar number: the largest-drop line holds one 43.9% of
+  the time, the teacher's lowest-z token's line 54.1%, chance 23.9%. In 13% every continuation failed from the first
+  line, so no line is blamed; continuations from the program's start succeed 31% of the time. 17,328 rollouts took
+  132 s, 0.37 s a wrong reply, about 110 s more per training step. The yardstick favors the teacher, though: a number
+  absent from the reference is the mismatch a copying teacher detects, while the Monte Carlo drop measures cause (a
+  wrong operator in a line of familiar numbers, or a legitimate new intermediate value, splits the two). Planted bugs
+  in correct replies would give exact error lines.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
