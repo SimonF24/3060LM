@@ -11,7 +11,9 @@ runtime), so it imports nothing from the training code; GSM8K comes from a JSONL
      hint      with "(The correct answer is X.)"
      correct   the question, a failed first-pass attempt, and the answer: "correct the solution"
    A sample counts if its final answer is right, the answer appears as the result of an '=' (or 'is') in the working
-   before the final line, and the working doesn't refer to being given the answer.
+   before the final line, and the working doesn't refer to being given the answer; it is checked if, also, every
+   explicit 'calculation = n' in the working is right and the answer is the value of one of them (Gemma-2-9B, told
+   the answer, writes '30 - 12 - 19 = 59'). Every reply is saved to training_runs/llm_texts_<name>.jsonl.
 3. Self-critique: on problems with both right and wrong first-pass answers, delta = the model's log-prob of each answer
    token after the question plus GSM8K's worked solution, minus after the question alone. AUROC of an answer's mean
    delta for right vs wrong, and how often a wrong answer's lowest-z token is a digit of a number in neither the
@@ -66,6 +68,43 @@ def derived(text: str, answer: float) -> bool:
     return False
 
 
+EXPR = re.compile(r"(?<![\w.])\(?\d+(?:\.\d+)?\)?(?:\s*[-+*/]\s*\(?\d+(?:\.\d+)?\)?)+")
+
+
+def arithmetic(text: str) -> tuple[list[float], int]:
+    """(values of the explicit calculations in the working, how many 'calculation = n' are wrong). Labels in
+    parentheses and a unit word after a number are dropped first, so '30 (goal) - 12 (Monday) = 18' and
+    '40 miles / 25 mph = 1.6 hours' are read as calculations."""
+    body = text.split("####")[0]
+    body = body.replace("\u00d7", "*").replace("\u00f7", "/").replace("\u2212", "-").replace("$", "")
+    body = re.sub(r"(?<=\d) ?x ?(?=\d)", " * ", body)
+    body = re.sub(r"(?<=\d),(?=\d{3})", "", body)
+    body = re.sub(r"\([^()\d]*\)", "", body)
+    body = re.sub(r"(?<=\d)\s+(?!x\b)[A-Za-z][A-Za-z/]*", "", body)
+    values, wrong = [], 0
+    for m in EXPR.finditer(body):
+        expr = m.group(0)
+        if expr.count("(") != expr.count(")"):
+            expr = expr.replace("(", "").replace(")", "")
+        try:
+            value = float(eval(expr, {"__builtins__": {}}))
+        except Exception:
+            continue
+        values.append(value)
+        after = re.match(r"\s*=\s*(-?\d+(?:\.\d+)?)", body[m.end():])
+        if after and abs(float(after.group(1)) - value) > 0.01 * max(1.0, abs(value)):
+            wrong += 1
+    return values, wrong
+
+
+def checked(text: str, answer: float) -> bool:
+    """Every 'calculation = n' in the working is right, the answer is the value of one of its calculations, and the
+    working doesn't cite the answer as given."""
+    values, wrong = arithmetic(text)
+    return (not GIVEN.search(text.split("####")[0]) and wrong == 0
+            and any(abs(v - answer) <= 1e-4 * max(1.0, abs(answer)) for v in values))
+
+
 def auroc(pos: list[float], neg: list[float]) -> float:
     if not pos or not neg:
         return float("nan")
@@ -98,7 +137,15 @@ def main():
         return out["choices"][0]["text"]
 
     t0 = time.time()
-    first_pass = [[sample(TEMPLATES["control"].format(question=p["question"])) for _ in range(first)] for p in pool]
+    texts_path = ROOT / f"training_runs/llm_texts_{name}.jsonl"
+    if "first_pass" in args:  # reuse the first pass of an earlier run
+        saved = [json.loads(line) for line in open(args["first_pass"]) if '"stage": "first"' in line]
+        first_pass = [r["texts"] for r in saved][:n]
+    else:
+        first_pass = [[sample(TEMPLATES["control"].format(question=p["question"])) for _ in range(first)] for p in pool]
+    with open(texts_path, "w") as f:
+        for p, ts in zip(pool, first_pass):
+            f.write(json.dumps({"stage": "first", "question": p["question"], "answer": p["answer"], "texts": ts}) + "\n")
     right = np.array([[final_answer(t) is not None and abs(final_answer(t) - p["answer"]) < 1e-4 for t in ts]
                       for p, ts in zip(pool, first_pass)])
     result = {"model": name, "problems": n, "first": first, "k": k, "accuracy": round(float(right.mean()), 4),
@@ -110,6 +157,7 @@ def main():
 
     for cond, template in TEMPLATES.items():
         counted = np.zeros((len(hard), k), bool)
+        strict = np.zeros((len(hard), k), bool)
         answer_right = 0
         example = None
         for h, (p, attempt) in enumerate(hard):
@@ -120,9 +168,17 @@ def main():
                 answer_right += ok
                 if ok and derived(text, p["answer"]):
                     counted[h, j] = True
+                strict[h, j] = ok and checked(text, p["answer"])
+                if strict[h, j]:
                     example = example or text[:500]
+                with open(texts_path, "a") as f:
+                    f.write(json.dumps({"stage": cond, "question": p["question"], "answer": p["answer"], "text": text,
+                                        "right": bool(ok), "derived": bool(counted[h, j]),
+                                        "checked": bool(strict[h, j])}) + "\n")
         result[cond] = {"problems_solved": round(float(counted.any(1).mean()), 4) if hard else None,
                         "samples_counted": round(float(counted.mean()), 4) if hard else None,
+                        "problems_solved_checked": round(float(strict.any(1).mean()), 4) if hard else None,
+                        "samples_checked": round(float(strict.mean()), 4) if hard else None,
                         "final_answer_right": round(answer_right / max(len(hard) * k, 1), 4)}
         print(cond, json.dumps(result[cond]), "example:", repr(example), flush=True)
 
