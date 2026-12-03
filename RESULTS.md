@@ -1591,6 +1591,26 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   average 7.5 lines). 1,047 s for 238, about 4.4 s each, so about 9.5 s per usable (at most two-line) correction.
   Typical fixes: `boxes = cookies / cookies_per_tray` to `cookies // 60`; `aitana = jayda * (2/5)` to
   `jayda * (2/5) + jayda` ("2/5 times more"); `needed = a - b` to `flavors - (a + b)`.
+- **Correction and rework rounds** (`training_runs/fixchain_pipeline.sh`). Both from rl-vote-read-r1-v3, against vote
+  round 2 from the same checkpoint (same SFT mix with vote-read-r2, same settings, 50 RL steps). Shared data: the
+  model's wrong replies to GSM8K training problems 0-2699 (1,355 with a program that runs), fixed by Gemma-2-9B (36.5%
+  right, not hard-coded); 396 fixes of at most two lines kept after the hard-coding check. 101.7 min (Gemma 100.8),
+  counted in both lineages by budget.py.
+  - A, correction: the fixed replies under the plain question, added to the vote SFT.
+  - B, rework: the same fixes as question + our wrong reply + the answer -> the fixed reply.
+
+  | | sft (GSM8K / SVAMP) | after 50 RL steps | post-training time |
+  |---|---:|---:|---:|
+  | vote round 2 (rl-vote-read-r2-50-v3) | 39.1 / 56.9 | 40.3 / 53.9 | 21.6 h |
+  | A, correction (rl-fix-r2-50-v3) | 39.3 / 56.7 | **42.1** / 54.9 | 23.4 h |
+  | B, rework (sft-rework-r2-v3) | 38.7 / 56.1 | | 23.1 h |
+
+  A's SFT checkpoint matches vote round 2's; after RL it's 1.8 points higher on GSM8K (standard error 1.4 each), the
+  best GSM8K so far but within the spread of RL reruns from one checkpoint (38.5-40.3), for 1.8 h more of the budget.
+  B doesn't teach reworking: on 300 GSM8K training problems never used above (5000+), of the 72 with no right answer
+  in 16 samples, its reworks verify on 2.8% against 16.7% for fresh samples and 20.8% with the answer as a hint (A's
+  checkpoint: 1.3%, 18.7%, 17.3%). Told the answer in the rework format, it writes the answer after '####' more often
+  (6.6%) but its programs don't compute it. So the self-rework loop (STaR on the model's own reworks) wasn't run.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
