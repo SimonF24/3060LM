@@ -1629,6 +1629,9 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   vote examples: GSM8K / SVAMP 41.8 / 52.5 against 41.2 / 53.8, chat val loss 1.5885 against 1.5891 (from 1.5894).
   Any short extra pass adds about a point of GSM8K; the corrections add nothing over that, at 23.3 h of budget
   against 21.6 h.
+  Nothing else moves (corrections pass / control / start): TriviaQA correct 9.9 / 10.0 / 10.2% (score +0.056 /
+  +0.057 / +0.059), NQ correct 1.7 / 1.7 / 1.8%, SQuAD reading correct 10.2 / 10.5 / 10.6%, retrieved reading 10.2 /
+  10.2 / 10.4%, HumanEval 5.5 / 6.1 / 6.1%, MBPP 4.4% each.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
