@@ -1571,6 +1571,19 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   Self-critique also rises with size but still doesn't localize: AUROC of mean delta, right vs wrong replies, 0.62
   (Llama) and 0.68 (Gemma), against 0.49-0.52 at 135M-1.7B, while the lowest-z token lands on an unfamiliar number
   5.3% and 5.8% of the time against chance 4.0% and 6.8%. Mistral-7B-Instruct-v0.1's GGUF (format v2) doesn't load.
+- **Gemma-2-9B finds and fixes planted bugs in our model's programs** (`gemma_fix_study.py`). 150 of our model's
+  correct replies (program output verified) get one planted bug each; Gemma, greedy, sees the problem, the buggy
+  program, its wrong output and the correct answer, and writes the fixed program (476 s for all 150, about 3 s each):
+
+  | bug | fix runs to the right answer | edits the planted line | first change is the planted line | restores the original line | lines changed |
+  |---|---:|---:|---:|---:|---:|
+  | number | 92% | 96% | 94% | 88% | 1.04 |
+  | operator | 88% | 98% | 96% | 78% | 1.12 |
+  | variable | 88% | 96% | 88% | 88% | 1.14 |
+
+  As accurate at locating the bug as Monte Carlo prefix values (96% / 87.5% on number / operator bugs), on variable
+  swaps too, at one call instead of k rollouts per line, and it supplies the replacement. Planted bugs are one-line
+  and easy to spot given the wrong output; our model's own mistakes are not.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
