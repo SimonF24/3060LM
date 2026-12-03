@@ -117,6 +117,11 @@ SmolLM2, are well ahead: that gap is data volume, which a 24-hour budget on one 
 
 - **RL for search alone** collapsed into always abstaining: at this size the model couldn't find answers in passages
   it retrieved (9% of the time), so answering never paid. Reading practice (SQuAD) before search fixed part of it.
+- **Token-level credit in RL** (telling the model which tokens of a wrong reply were wrong). The model's own
+  log-probs with the worked solution in context mostly measure style and collapsed RL; Monte Carlo values find planted
+  bugs (88-96%) but don't improve RL; Gemma-2-9B, told the answer, fixes our model's wrong programs in one or two
+  lines, but training on 400 such fixes is within noise of controls for 1.7 h of budget, and our model can't learn to
+  rework its own attempts.
 - **Distillation** from SmolLM2-360M and -1.7B lost to direct training at equal time: the teacher's forward passes
   leave the student a third of the tokens or fewer.
 - **Recurrent and linear-attention models** (Mamba-2-style, Gated DeltaNet, hybrids) train at 31-40k tokens/s against

@@ -1313,6 +1313,19 @@ and answers or abstains: 54,968 answer after reading, 60,032 abstain after readi
 
 ## Research: can a teacher with privileged context assign token-level credit? (`credit_study.py`)
 
+**Summary of the whole line (closed).** RL's reward says a reply failed, not where; every way tried of saying where:
+
+| signal | finds the mistake? | in training |
+|---|---|---|
+| teacher log-probs (the model with the worked solution in context) | AUROC 0.71 on real replies; 27-40% of planted bugs | collapsed every time: the signal mostly measures resemblance to the reference's style (a shuffled control trains fine) |
+| the same with only the answer in context, or self-critique at 135M-1.7B | no (answer: no information use against a wrong-answer control) | not run |
+| Monte Carlo prefix values (4 continuations per program line) | 96% / 87.5% of number / operator bugs | stable, within noise of plain GRPO (38.8 / 57.4 at 100 steps), 2.4x the time |
+| rationalization: the answer as a hint, or the failed attempt + answer | our model: no (0-15% vs 18% for fresh samples); Llama-3.1-8B: no; Gemma-2-9B: yes (38% vs 11%) | not run for ours |
+| Gemma-2-9B fixing our programs, told the answer | 96-98% of planted bugs, ~1.1 lines changed; 37-49% of real mistakes fixed, mostly in 1-2 lines | corrections in the vote SFT, or as a separate SFT pass: within noise of controls, for 1.7 h of budget; taught as reworks, our model doesn't learn to rework (2.8% vs 16.7%) |
+
+A larger model told the answer can locate and repair our model's mistakes, the "check the back of the book and rework"
+loop; at 84M the model can neither do the rework itself nor measurably learn from a few hundred repaired replies.
+
 A diagnostic for RESEARCH.md RL item 6, before any training. The final model (rl-vote-read-r1-v3) sampled 4 replies at
 T=1.0 to each of 300 GSM8K training questions: 480 right, 720 wrong. Each reply's own tokens (sampled, not tool output,
 and not the final `#### answer`) were scored by the same model under the question alone (the student) and under the
@@ -1611,6 +1624,11 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   in 16 samples, its reworks verify on 2.8% against 16.7% for fresh samples and 20.8% with the answer as a hint (A's
   checkpoint: 1.3%, 18.7%, 17.3%). Told the answer in the rework format, it writes the answer after '####' more often
   (6.6%) but its programs don't compute it. So the self-rework loop (STaR on the model's own reworks) wasn't run.
+- **A separate SFT pass over the corrections doesn't help either.** From vote round 2's final model (40.3 / 53.9), one
+  epoch over the 396 corrections alone (7 steps of 8 rows, lr 5e-5) against the same pass over 396 of the model's own
+  vote examples: GSM8K / SVAMP 41.8 / 52.5 against 41.2 / 53.8, chat val loss 1.5885 against 1.5891 (from 1.5894).
+  Any short extra pass adds about a point of GSM8K; the corrections add nothing over that, at 23.3 h of budget
+  against 21.6 h.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
