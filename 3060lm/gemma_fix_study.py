@@ -10,7 +10,12 @@ where the reply went wrong and what to write instead.
         lines include the planted line, and where the first changed line is the planted one; share that restore the
         original line exactly; lines changed per fix
 
-Usage: python gemma_fix_study.py make [checkpoint] [--problems=64 --group=16 --per_kind=60]
+  real  (main environment) our model's own wrong replies instead: a program that runs, with output not the answer
+        (kind "real", no planted line); fix then reports how many lines a verified fix changes, and fixes that
+        hard-code the answer (a literal of it that isn't in the question)
+
+Usage: python gemma_fix_study.py real [checkpoint] [--problems=300 --group=4 --start=3000]
+       python gemma_fix_study.py make [checkpoint] [--problems=64 --group=16 --per_kind=60]
        LD_LIBRARY_PATH=... .venv-llama/bin/python gemma_fix_study.py fix model.gguf [--name=gemma-2-9b-it]
 """
 import difflib
@@ -78,6 +83,45 @@ def make(args, checkpoint):
     print({k: sum(r["kind"] == k for r in out) for k in ["number", "operator", "variable"]}, "bugs ->", BUGS)
 
 
+def real(args, checkpoint):
+    import torch
+    from chat import generate, model_tokenizer, prompt_ids
+    from evaluate import load_model
+    from pytool import PythonTool
+    from rl import train_problems
+    run = PythonTool()
+    n, group, start = (int(args.get(x, d)) for x, d in [("problems", 300), ("group", 4), ("start", 3000)])
+    model = load_model(checkpoint)
+    tok = model_tokenizer(model)
+    pool = train_problems()[start:start + n]
+    prompts = [prompt_ids(tok, [{"role": "user", "content": q}]) for q, _ in pool for _ in range(group)]
+    torch.manual_seed(6)
+    replies = generate(model, prompts, 320, temperature=1.0, top_k=0, tokenizer=tok, details=True)
+    out, used = [], set()
+    for i, r in enumerate(replies):
+        q, a = pool[i // group]
+        m = PROGRAM.search(tok.decode(r["tokens"]))
+        if q in used or not r["ended"] or not m:
+            continue
+        try:
+            value = float(run(m.group(1), m.group(2)).strip().replace(",", ""))
+        except ValueError:
+            continue
+        if abs(value - a) < 1e-4:
+            continue
+        used.add(q)  # one wrong reply per problem
+        out.append({"kind": "real", "question": q, "answer": a, "code": m.group(1), "function": m.group(2),
+                    "original_code": "", "line": -1, "wrong": f"{value:g}"})
+    with open(ROOT / "training_runs/real_bugs.jsonl", "w") as f:
+        for row in out:
+            f.write(json.dumps(row) + "\n")
+    print(len(out), "wrong replies with a running program, from", n, "problems")
+
+
+def numbers(text: str) -> set[str]:
+    return {f"{float(x.replace(',', '')):g}" for x in re.findall(r"\d[\d,]*\.?\d*", text) if x.replace(",", "").rstrip(".")}
+
+
 def fix(args, model_path):
     import numpy as np
     from llama_cpp import Llama
@@ -85,12 +129,12 @@ def fix(args, model_path):
     from pytool import PythonTool
     run = PythonTool()
     name = args.get("name", Path(model_path).stem)
-    bugs = [json.loads(line) for line in open(BUGS)][:int(args.get("limit", 10**9))]
+    bugs = [json.loads(line) for line in open(args.get("bugs", BUGS))][:int(args.get("limit", 10**9))]
     lm = Llama(model_path, n_gpu_layers=-1, n_ctx=2048, use_mmap=False, verbose=False, seed=0)
     fmt = Jinja2ChatFormatter(template=lm.metadata["tokenizer.chat_template"],
                               eos_token=lm.detokenize([lm.token_eos()]).decode(errors="ignore"),
                               bos_token=lm.detokenize([lm.token_bos()]).decode(errors="ignore"))
-    rows = {k: [] for k in ["number", "operator", "variable"]}
+    rows = {k: [] for k in ["number", "operator", "variable", "real"]}
     t0 = time.time()
     texts = open(ROOT / f"training_runs/fix_texts_{name}.jsonl", "w")
     for b in bugs:
@@ -110,20 +154,26 @@ def fix(args, model_path):
                                                           [l.rstrip() for l in after]).get_opcodes():
             if op != "equal":
                 changed |= set(range(i1, max(i2, i1 + 1)))
+        hard_coded = f"{b['answer']:g}" in numbers(fixed) and f"{b['answer']:g}" not in numbers(b["question"])
         orig_line = b["original_code"].split("\n")[b["line"]].strip()
         restored = any(l.strip() == orig_line for l in after) and b["code"].split("\n")[b["line"]].strip() not in \
             [l.strip() for l in after]
         rows[b["kind"]].append((right, b["line"] in changed, bool(changed) and min(changed) == b["line"], restored,
-                                len(changed), right and b["line"] in changed and len(changed) <= 2))
+                                len(changed), right and b["line"] in changed and len(changed) <= 2,
+                                right and not hard_coded, right and not hard_coded and len(changed) <= 1,
+                                right and not hard_coded and len(changed) <= 2, len(before)))
         texts.write(json.dumps({**b, "reply": text, "right": right, "changed": sorted(changed)}) + "\n")
-    result = {"study": "gemma_fix", "model": name, "bugs": len(bugs), "seconds": round(time.time() - t0)}
+    result = {"study": "gemma_fix", "bugs_file": Path(args.get("bugs", BUGS)).name, "model": name, "bugs": len(bugs), "seconds": round(time.time() - t0)}
     for kind, r in rows.items():
         if not r:
             continue
         a = np.array(r, dtype=float)
         result[kind] = {"n": len(r), "fix_right": round(a[:, 0].mean(), 3), "edits_planted_line": round(a[:, 1].mean(), 3),
                         "first_change_is_planted": round(a[:, 2].mean(), 3), "restores_original": round(a[:, 3].mean(), 3),
-                        "lines_changed": round(a[:, 4].mean(), 2), "right_minimal_on_line": round(a[:, 5].mean(), 3)}
+                        "lines_changed": round(a[:, 4].mean(), 2), "right_minimal_on_line": round(a[:, 5].mean(), 3),
+                        "right_not_hard_coded": round(a[:, 6].mean(), 3), "right_one_line": round(a[:, 7].mean(), 3),
+                        "right_two_lines": round(a[:, 8].mean(), 3), "program_lines": round(a[:, 9].mean(), 1),
+                        "lines_changed_when_right": round(float(a[a[:, 6] > 0, 4].mean()), 2) if (a[:, 6] > 0).any() else None}
         print(kind, json.dumps(result[kind]), flush=True)
     with open(ROOT / "results/credit_study.jsonl", "a") as f:
         f.write(json.dumps(result) + "\n")
@@ -132,7 +182,9 @@ def fix(args, model_path):
 if __name__ == "__main__":
     args = dict(a.removeprefix("--").split("=", 1) for a in sys.argv[2:] if "=" in a)
     rest = [a for a in sys.argv[2:] if not a.startswith("--")]
-    if sys.argv[1] == "make":
+    if sys.argv[1] == "real":
+        real(args, rest[0] if rest else str(ROOT / "training_runs/sft-vote-read-r1-v3/final.pt"))
+    elif sys.argv[1] == "make":
         make(args, rest[0] if rest else str(ROOT / "training_runs/sft-vote-read-r1-v3/final.pt"))
     else:
         fix(args, rest[0])

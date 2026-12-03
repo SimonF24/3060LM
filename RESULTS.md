@@ -1584,6 +1584,13 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   As accurate at locating the bug as Monte Carlo prefix values (96% / 87.5% on number / operator bugs), on variable
   swaps too, at one call instead of k rollouts per line, and it supplies the replacement. Planted bugs are one-line
   and easy to spot given the wrong output; our model's own mistakes are not.
+- **On our model's real mistakes, Gemma's fix is verified half the time, usually as a one- or two-line edit**
+  (`gemma_fix_study.py real`). 238 wrong replies (one per problem, 300 GSM8K training problems not used above, the
+  program runs but its output isn't the answer), same prompt: 48.7% of fixes run to the right answer, none by
+  hard-coding it; 31.1% of all replies get a verified one-line fix and 45.8% one of at most two lines (programs
+  average 7.5 lines). 1,047 s for 238, about 4.4 s each, so about 9.5 s per usable (at most two-line) correction.
+  Typical fixes: `boxes = cookies / cookies_per_tray` to `cookies // 60`; `aitana = jayda * (2/5)` to
+  `jayda * (2/5) + jayda` ("2/5 times more"); `needed = a - b` to `flavors - (a + b)`.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
