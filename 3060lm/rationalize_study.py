@@ -13,7 +13,9 @@ hard-code: no assignment of a literal number found in neither the question nor a
 itself appears in the program only if it's in the question. Reports per condition: share of problems with at least
 one counted sample, share of samples counted, hard-coded rejections, and (correct) replies that copy the attempt.
 
-Usage: python rationalize_study.py [checkpoint] [--problems=300 --group=16 --k=16 --start=2000]
+  rework    the format correction_data.py trains on: question, "My attempt:" the failed reply, the answer
+Usage: python rationalize_study.py [checkpoint] [--problems=300 --group=16 --k=16 --start=2000
+           --conditions=control,hint,correct]
 """
 import json
 from pathlib import Path
@@ -35,6 +37,8 @@ TEMPLATES = {
     "hint": "{question}\n\n(The correct answer is {answer:g}.)",
     "correct": ("Given this question: {question}\n\nA student generated this attempt at a solution:\n{attempt}\n\n"
                 "But knowing the answer is {answer:g}, correct the solution."),
+    # the format correction_data.py trains on (sft-rework-*)
+    "rework": "{question}\n\nMy attempt:\n{attempt}\n\nThe correct answer is {answer:g}. Find the mistake and fix the program.",
 }
 
 
@@ -78,7 +82,8 @@ def main():
               "accuracy": round(float(right.mean()), 4), "hard_problems": len(hard)}
     print(f"{n} problems x {group}: {right.mean():.1%} right; {len(hard)} with none right", flush=True)
 
-    for name, template in TEMPLATES.items():
+    conditions = args.get("conditions", "control,hint,correct").split(",")
+    for name, template in [(c, TEMPLATES[c]) for c in conditions]:
         cond_prompts = [prompt_ids(tok, [{"role": "user", "content": template.format(
             question=q, answer=a, attempt=att)}]) for q, a, att in hard for _ in range(k)]
         torch.manual_seed(5)
@@ -109,7 +114,7 @@ def main():
         for e in examples:
             print("   example:", repr(e), flush=True)
     with open(ROOT / "results/credit_study.jsonl", "a") as f:
-        f.write(json.dumps({"study": "rationalize", **result}) + "\n")
+        f.write(json.dumps({"study": "rationalize", "conditions": conditions, **result}) + "\n")
 
 
 if __name__ == "__main__":

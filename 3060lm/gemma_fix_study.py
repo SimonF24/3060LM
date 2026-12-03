@@ -91,6 +91,7 @@ def real(args, checkpoint):
     from rl import train_problems
     run = PythonTool()
     n, group, start = (int(args.get(x, d)) for x, d in [("problems", 300), ("group", 4), ("start", 3000)])
+    t0 = time.time()
     model = load_model(checkpoint)
     tok = model_tokenizer(model)
     pool = train_problems()[start:start + n]
@@ -112,10 +113,13 @@ def real(args, checkpoint):
         used.add(q)  # one wrong reply per problem
         out.append({"kind": "real", "question": q, "answer": a, "code": m.group(1), "function": m.group(2),
                     "original_code": "", "line": -1, "wrong": f"{value:g}"})
-    with open(ROOT / "training_runs/real_bugs.jsonl", "w") as f:
+    path = Path(args.get("out", ROOT / "training_runs/real_bugs.jsonl"))
+    with open(path, "w") as f:
         for row in out:
             f.write(json.dumps(row) + "\n")
-    print(len(out), "wrong replies with a running program, from", n, "problems")
+    minutes = round((time.time() - t0) / 60, 2)
+    Path(str(path) + ".minutes").write_text(str(minutes))
+    print(len(out), "wrong replies with a running program, from", n, "problems,", minutes, "min")
 
 
 def numbers(text: str) -> set[str]:
@@ -130,7 +134,9 @@ def fix(args, model_path):
     run = PythonTool()
     name = args.get("name", Path(model_path).stem)
     bugs = [json.loads(line) for line in open(args.get("bugs", BUGS))][:int(args.get("limit", 10**9))]
+    t_load = time.time()
     lm = Llama(model_path, n_gpu_layers=-1, n_ctx=2048, use_mmap=False, verbose=False, seed=0)
+    load_s = time.time() - t_load
     fmt = Jinja2ChatFormatter(template=lm.metadata["tokenizer.chat_template"],
                               eos_token=lm.detokenize([lm.token_eos()]).decode(errors="ignore"),
                               bos_token=lm.detokenize([lm.token_bos()]).decode(errors="ignore"))
@@ -163,6 +169,7 @@ def fix(args, model_path):
                                 right and not hard_coded, right and not hard_coded and len(changed) <= 1,
                                 right and not hard_coded and len(changed) <= 2, len(before)))
         texts.write(json.dumps({**b, "reply": text, "right": right, "changed": sorted(changed)}) + "\n")
+    Path(str(ROOT / f"training_runs/fix_texts_{name}.jsonl") + ".minutes").write_text(str(round((time.time() - t0) / 60 + load_s / 60, 2)))
     result = {"study": "gemma_fix", "bugs_file": Path(args.get("bugs", BUGS)).name, "model": name, "bugs": len(bugs), "seconds": round(time.time() - t0)}
     for kind, r in rows.items():
         if not r:
