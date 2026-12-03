@@ -134,6 +134,21 @@ class RLConfig:
     guard_calls: float = 0.0
     guard_ended: float = 0.0
     guard_steps: int = 3
+    # DAPO's dynamic sampling (RESEARCH.md RL item 7): a group whose replies all get the same reward carries no signal
+    # (about 40% of groups here). With this on, up to dynamic_rounds more rounds of `problems` problems are generated
+    # until the step has `problems` groups with signal (fewer if the rounds run out). Logged reward, length and format
+    # stats stay those of the first round, unfiltered, as in a plain run. Single-task runs only
+    dynamic_sampling: bool = False
+    dynamic_rounds: int = 2
+    # Several updates per batch (PPO, DAPO): the step's sequences are split into ppo_minibatches random minibatches
+    # and passed over ppo_epochs times, one optimizer step per minibatch, on the clipped surrogate
+    # min(r A, clip(r, 1 - clip_low, 1 + clip_high) A), r the token's probability ratio to the policy that sampled it.
+    # DAPO's "clip-higher" (clip_high > clip_low) leaves more room to raise unlikely tokens. 1 and 1 is the plain
+    # on-policy update (r = 1, the same gradient), and takes the old code path
+    ppo_epochs: int = 1
+    ppo_minibatches: int = 1
+    clip_low: float = 0.2
+    clip_high: float = 0.28
 
 
 def train_problems() -> list[tuple[str, float]]:
@@ -360,12 +375,16 @@ def mc_line_credit(model, tokenizer, cfg, batch, prompts, replies, advantages, s
 
 
 def policy_loss(model, batch: list[tuple[list[int], list[int], float]], n_tokens: int, reference=None,
-                kl_beta: float = 0.0, distill: dict | None = None, distill_beta: float = 0.0):
+                kl_beta: float = 0.0, distill: dict | None = None, distill_beta: float = 0.0, old: dict | None = None,
+                clip_low: float = 0.2, clip_high: float = 0.28):
     """
     batch holds (token ids, trained flags per id, advantage: one per sequence, or one per id). Returns the summed advantage-weighted negative
     log-probability of the trained tokens, divided by n_tokens (the trained tokens in the whole step). With a
     reference model and kl_beta > 0, adds kl_beta times the k3 estimate of KL(policy || reference) on those tokens:
     exp(r) - r - 1 with r = log p_ref - log p, which is never negative and is 0 where the two agree.
+    With old (id(ids) -> the sampling policy's log-probs of ids[1:], sequence_logprobs), the advantage term is the
+    clipped surrogate min(r A, clip(r, 1 - clip_low, 1 + clip_high) A) with r = exp(log p - log p_old) instead.
+    Returns (loss, distilled KL sum, (tokens where the clip binds, tokens with nonzero weight)).
     """
     width = max(len(ids) for ids, _, _ in batch)
     x = torch.full((len(batch), width), PAD, dtype=torch.long)
@@ -377,7 +396,19 @@ def policy_loss(model, batch: list[tuple[list[int], list[int], float]], n_tokens
     with torch.autocast("cuda", dtype=torch.bfloat16):
         logits = model(x[:, :-1])
     logp = -F.cross_entropy(logits.float().flatten(0, 1), x[:, 1:].flatten(), reduction="none")
-    loss = -(logp * weight[:, 1:].flatten()).sum() / n_tokens
+    w = weight[:, 1:].flatten()
+    clip_stats = (0, 0)
+    if old is None:
+        loss = -(logp * w).sum() / n_tokens
+    else:
+        o = torch.zeros((len(batch), width - 1))
+        for r, (ids, _, _) in enumerate(batch):
+            o[r, :len(ids) - 1] = old[id(ids)]
+        ratio = torch.exp(logp - o.cuda().flatten())
+        clipped = ratio.clamp(1 - clip_low, 1 + clip_high)
+        loss = -torch.minimum(ratio * w, clipped * w).sum() / n_tokens
+        active = w != 0
+        clip_stats = (int(((clipped * w < ratio * w) & active).sum().item()), int(active.sum().item()))
     if reference is not None and kl_beta > 0:
         trained = torch.zeros_like(weight)
         for r, (ids, flags, _) in enumerate(batch):
@@ -412,7 +443,25 @@ def policy_loss(model, batch: list[tuple[list[int], list[int], float]], n_tokens
             kl = (log_p.exp() * (log_p - log_q)).sum(-1)
             loss = loss + distill_beta * kl.sum() / n_tokens
             distill_sum = kl.sum().item()
-    return loss, distill_sum
+    return loss, distill_sum, clip_stats
+
+
+@torch.no_grad()
+def sequence_logprobs(model, micro_batches: list[list[tuple]]) -> dict:
+    """id(ids) -> log-probs of ids[1:] under the model as it is (the sampling policy, before any update), on the CPU."""
+    out = {}
+    for micro in micro_batches:
+        width = max(len(ids) for ids, _, _ in micro)
+        x = torch.full((len(micro), width), PAD, dtype=torch.long)
+        for r, (ids, _, _) in enumerate(micro):
+            x[r, :len(ids)] = torch.tensor(ids)
+        x = x.cuda()
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            logits = model(x[:, :-1])
+        logp = -F.cross_entropy(logits.float().flatten(0, 1), x[:, 1:].flatten(), reduction="none").view(len(micro), -1)
+        for r, (ids, _, _) in enumerate(micro):
+            out[id(ids)] = logp[r, :len(ids) - 1].cpu()
+    return out
 
 
 def main():
@@ -435,6 +484,10 @@ def main():
         reference.eval().requires_grad_(False)
 
     tasks = cfg.tasks.split(",")
+    if cfg.dynamic_sampling and len(tasks) > 1:
+        raise ValueError("dynamic_sampling supports single-task runs only")
+    if cfg.ppo_epochs * cfg.ppo_minibatches > 1 and cfg.replay_data:
+        raise ValueError("several updates per batch don't combine with replay_data")
     solutions = gsm8k_solutions() if cfg.credit_lambda > 0 or cfg.distill_beta > 0 else {}
     # Running per-token sums for credit_debias: delta and count, in right replies and in all replies
     debias = np.zeros((4, model_cfg.vocab_size))
@@ -455,6 +508,10 @@ def main():
         orders[task] = np.concatenate([rng.permutation(len(pools[task])) for _ in range(epochs)])
         print(f"{task}: {len(pools[task]):,} training problems, {per_step[task]} per step "
               f"({cfg.steps * per_step[task] / len(pools[task]):.2f} epochs)", flush=True)
+
+    # Dynamic sampling's extra problems: their own shuffled stream of the first task's pool
+    extra_order = np.random.default_rng([cfg.seed, 5]).permutation(len(pools[tasks[0]]))
+    extra_cursor = 0
 
     replay = None
     if cfg.replay_data:
@@ -539,20 +596,46 @@ def main():
         t0 = time.perf_counter()
         batch = [(task, *pools[task][i]) for task in tasks
                  for i in orders[task][step * per_step[task]:(step + 1) * per_step[task]]]
-        prompts = [task_prompt(tokenizer, task, q, a) for task, q, a in batch for _ in range(cfg.group)]
-        model.eval()
-        replies = generate(model, prompts, cfg.max_new_tokens, temperature=cfg.temperature, top_k=0,
-                           batch_size=cfg.gen_batch, tokenizer=tokenizer, details=True)
-        t_gen = time.perf_counter() - t0
-
         qa_wrong = stage_value(cfg.qa_wrong_schedule, step / cfg.steps, REWARDS["wrong"])
         # A reply that never ends (runs to max_new_tokens) gets its task's lowest reward whatever it contains:
         # otherwise only the first answer is graded and nothing stops the model from rambling on after it (rl-v3)
         lowest = {"qa": qa_wrong, "reading": cfg.reading_wrong}
-        rewards = torch.tensor([task_reward(batch[i // cfg.group][0], tokenizer.decode(r["tokens"]), batch[i // cfg.group][2],
-                                            qa_wrong, cfg.reading_wrong) if r["ended"]
-                                else lowest.get(batch[i // cfg.group][0], 0.0)
-                                for i, r in enumerate(replies)]).view(cfg.problems, cfg.group)
+
+        def rollout(problems):
+            prompts = [task_prompt(tokenizer, task, q, a) for task, q, a in problems for _ in range(cfg.group)]
+            model.eval()
+            replies = generate(model, prompts, cfg.max_new_tokens, temperature=cfg.temperature, top_k=0,
+                               batch_size=cfg.gen_batch, tokenizer=tokenizer, details=True)
+            rewards = torch.tensor([task_reward(problems[i // cfg.group][0], tokenizer.decode(r["tokens"]),
+                                                problems[i // cfg.group][2], qa_wrong, cfg.reading_wrong) if r["ended"]
+                                    else lowest.get(problems[i // cfg.group][0], 0.0)
+                                    for i, r in enumerate(replies)]).view(len(problems), cfg.group)
+            return prompts, replies, rewards
+
+        prompts, replies, rewards = rollout(batch)
+        first_round = (batch, replies, rewards)  # what a plain run would log
+        dyn_rounds, dyn_generated = 0, len(batch)
+        if cfg.dynamic_sampling:
+            pick = [b for b in range(len(batch)) if rewards[b].std() > 0]
+            while len(pick) < cfg.problems and dyn_rounds < cfg.dynamic_rounds:
+                dyn_rounds += 1
+                extra = [(tasks[0], *pools[tasks[0]][extra_order[(extra_cursor + k) % len(extra_order)]])
+                         for k in range(cfg.problems)]
+                extra_cursor += cfg.problems
+                p2, r2, w2 = rollout(extra)
+                pick += [len(batch) + b for b in range(len(extra)) if w2[b].std() > 0]
+                batch, prompts, replies = batch + extra, prompts + p2, replies + r2
+                rewards = torch.cat([rewards, w2])
+                dyn_generated += len(extra)
+            pick = pick[:cfg.problems]
+            batch = [batch[b] for b in pick]
+            prompts = [prompts[b * cfg.group + j] for b in pick for j in range(cfg.group)]
+            replies = [replies[b * cfg.group + j] for b in pick for j in range(cfg.group)]
+            rewards = rewards[pick]
+            writer.add_scalar("train/dynamic_rounds", dyn_rounds, step + 1)
+            writer.add_scalar("train/dynamic_generated", dyn_generated, step + 1)
+            writer.add_scalar("train/dynamic_kept", len(pick), step + 1)
+        t_gen = time.perf_counter() - t0
         advantages = (rewards - rewards.mean(1, keepdim=True)).flatten().tolist()
         sequences = []
         for prompt, reply, advantage in zip(prompts, replies, advantages):
@@ -679,24 +762,53 @@ def main():
         loss_sum = 0.0
         # Micro-batches of at most micro_batch rows and micro_batch * 512 padded tokens, so a step of long sequences
         # (code prompts plus long replies) splits into more passes instead of running out of memory
-        sequences.sort(key=lambda s: len(s[0]))
-        batches = []
-        for seq in sequences:
-            if batches and len(batches[-1]) < cfg.micro_batch and (len(batches[-1]) + 1) * len(seq[0]) <= cfg.micro_batch * 512:
-                batches[-1].append(seq)
-            else:
-                batches.append([seq])
+        def micro_batches(seqs):
+            out = []
+            for seq in sorted(seqs, key=lambda s: len(s[0])):
+                if out and len(out[-1]) < cfg.micro_batch and (len(out[-1]) + 1) * len(seq[0]) <= cfg.micro_batch * 512:
+                    out[-1].append(seq)
+                else:
+                    out.append([seq])
+            return out
+
+        batches = micro_batches(sequences)
         distill_kl, distill_n = 0.0, sum(len(v[2]) for v in distill_info.values())
-        for micro in batches:
-            loss, kl_part = policy_loss(model, micro, n_tokens, reference, cfg.kl_beta, distill_info, cfg.distill_beta)
-            loss.backward()
-            loss_sum += loss.item()
-            distill_kl += kl_part
+        n_updates = cfg.ppo_epochs * cfg.ppo_minibatches
+        replay_sum = None
+        if n_updates > 1:
+            # Several optimizer steps on this batch, each on a random minibatch, against the sampling policy's log-probs
+            old = sequence_logprobs(model, batches) if sequences else {}
+            order_rng = np.random.default_rng([cfg.seed, step, 11])
+            norms, clip_n, clip_total = [], 0, 0
+            for _ in range(cfg.ppo_epochs):
+                for part in np.array_split(order_rng.permutation(len(sequences)), cfg.ppo_minibatches):
+                    mb = [sequences[k] for k in part]
+                    mb_tokens = sum(sum(trained) for _, trained, _ in mb)
+                    if not mb_tokens:
+                        continue
+                    for micro in micro_batches(mb):
+                        loss, kl_part, (c, t) = policy_loss(model, micro, mb_tokens, reference, cfg.kl_beta,
+                                                            distill_info, cfg.distill_beta, old, cfg.clip_low, cfg.clip_high)
+                        loss.backward()
+                        loss_sum += loss.item() / n_updates
+                        distill_kl += kl_part / cfg.ppo_epochs
+                        clip_n, clip_total = clip_n + c, clip_total + t
+                    norms.append(torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip).item())
+                    for optimizer, _ in optimizers:
+                        optimizer.step()
+                        optimizer.zero_grad(set_to_none=True)
+            rl_norm = float(np.mean(norms)) if norms else 0.0
+            writer.add_scalar("train/clip_frac", clip_n / max(clip_total, 1), step + 1)
+        else:
+            for micro in batches:
+                loss, kl_part, _ = policy_loss(model, micro, n_tokens, reference, cfg.kl_beta, distill_info, cfg.distill_beta)
+                loss.backward()
+                loss_sum += loss.item()
+                distill_kl += kl_part
+            rl_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip).item() if sequences else 0.0
         if distill_n:
             writer.add_scalar("train/distill_kl", distill_kl / distill_n, step + 1)
             writer.add_scalar("train/distill_positions", distill_n, step + 1)
-        rl_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip).item() if sequences else 0.0
-        replay_sum = None
         if replay is not None:
             # Clipped separately, so a large supervised gradient can't shrink the RL update through a shared clip
             rl_grads = [p.grad.clone() if p.grad is not None else None for p in model.parameters()]
@@ -716,11 +828,13 @@ def main():
                     p.grad = g
             writer.add_scalar("train/replay_loss", replay_sum, step + 1)
         writer.add_scalar("train/rl_grad_norm", rl_norm, step + 1)
-        if sequences or replay is not None:
+        if n_updates == 1 and (sequences or replay is not None):
             for optimizer, _ in optimizers:
                 optimizer.step()
         for optimizer, _ in optimizers:
             optimizer.zero_grad(set_to_none=True)
+        if cfg.dynamic_sampling:  # log the first round, unfiltered, as a plain run would
+            batch, replies, rewards = first_round
 
         task_rewards = " ".join(f"{task} {rewards[[i for i, b in enumerate(batch) if b[0] == task]].mean().item():+.3f}"
                                 for task in tasks)
@@ -759,7 +873,8 @@ def main():
         writer.add_scalar("train/cpu_load", os.getloadavg()[0], step + 1)
         print(f"step {step + 1}/{cfg.steps} | reward {task_rewards} | groups with signal {signal}/{cfg.problems} | "
               f"tokens {sum(lengths) / len(lengths):.0f} | calls {calls:.1f} | ended {sum(r['ended'] for r in replies) / len(replies):.0%} | "
-              f"loss {loss_sum:+.4f} | " + (f"mc {mc_stats['blamed']}/{mc_stats['replies']} blamed, {mc_stats['rollouts']} rollouts ({mc_s:.0f}s) | " if mc_stats else "") + (f"credit {len(blamed)} replies, max x{np.mean(blamed):.1f} ({credit_s:.0f}s) | " if blamed else "") + f"grad norm {rl_norm:.3f} | " + (f"replay {replay_sum:.3f} (grad norm {replay_norm:.3f}) | " if replay_sum is not None else "") + f"gen {t_gen:.0f}s train {time.perf_counter() - t0 - t_gen:.0f}s | "
+              f"loss {loss_sum:+.4f} | " + (f"dynamic {dyn_generated} problems in {dyn_rounds + 1} rounds | " if cfg.dynamic_sampling else "")
+              + (f"clip {clip_n / max(clip_total, 1):.1%} | " if n_updates > 1 else "") + (f"mc {mc_stats['blamed']}/{mc_stats['replies']} blamed, {mc_stats['rollouts']} rollouts ({mc_s:.0f}s) | " if mc_stats else "") + (f"credit {len(blamed)} replies, max x{np.mean(blamed):.1f} ({credit_s:.0f}s) | " if blamed else "") + f"grad norm {rl_norm:.3f} | " + (f"replay {replay_sum:.3f} (grad norm {replay_norm:.3f}) | " if replay_sum is not None else "") + f"gen {t_gen:.0f}s train {time.perf_counter() - t0 - t_gen:.0f}s | "
               f"{(time.perf_counter() - t_start) / 60:.1f} min", flush=True)
 
         ended_share = sum(r["ended"] for r in replies) / len(replies)
