@@ -1549,6 +1549,28 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   often: it copies the hint into the final line rather than reasoning toward it, and hard-codes it eight times. Given
   its own failed attempt it never produces a verified correction. Sixteen fresh samples already solve 18% of the
   never-solved problems, which plain rejection sampling (majority-vote distillation, RL) already uses.
+- **At 9B, rationalization works; at 84M and with Llama-3.1-8B it doesn't** (`llm_study.py`, GGUF models through
+  llama.cpp, step-by-step prose, '#### n'; 500 GSM8K training problems, 3 first tries each at T=1.0, 320 tokens,
+  then 6 samples per prompt on the problems with none right). A sample counts if its final answer is right, every
+  explicit calculation in the working is right, the answer is the value of one of them, and the working doesn't cite
+  the answer as given (the looser first check, the answer after any '=', let Gemma's '30 - 12 - 19 = 59' through):
+
+  | | Llama-3.1-8B-Instruct | Gemma-2-9B-it |
+  |---|---:|---:|
+  | first-try accuracy | 65.6% | 85.3% |
+  | problems never right in 3 tries | 59 | 37 |
+  | solved again, plain prompt | 69.5%* | 10.8% |
+  | solved again, answer as a hint | 71.2%* | **37.8%** |
+  | solved again, failed attempt + answer | 23.7%* | 35.1% |
+
+  \* looser check (replies weren't saved for re-scoring). Llama's "hard" problems were mostly unlucky: fresh tries
+  solve 70% of them, and the hint adds one problem. Gemma's are hard (fresh tries solve 11%), and the hint solves 10
+  that fresh tries never do, against none the other way (sign test p = 0.002); its own failed attempt plus the answer
+  solves 11 against 2 (p = 0.02). Requiring the answer to be the last calculation leaves 35.1% / 27.0% / 10.8%. Most
+  hint solutions read as ordinary working; the rest reach the answer as an intermediate and end elsewhere.
+  Self-critique also rises with size but still doesn't localize: AUROC of mean delta, right vs wrong replies, 0.62
+  (Llama) and 0.68 (Gemma), against 0.49-0.52 at 135M-1.7B, while the lowest-z token lands on an unfamiliar number
+  5.3% and 5.8% of the time against chance 4.0% and 6.8%. Mistral-7B-Instruct-v0.1's GGUF (format v2) doesn't load.
 - What could still work, untested: a per-token-type baseline on z as above,
   cap the multiplier near 2, or use the teacher as a reverse-KL target on the student's own tokens instead of
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
