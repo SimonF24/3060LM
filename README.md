@@ -6,9 +6,7 @@ time while a training process runs, so a step slowed by other work on the machin
 post-training budget covers every stage after the pretrained checkpoint (SFT, RL, and the generation used to build
 training labels), including each process's startup and the evaluations built into those runs, but not an evaluation
 before the first training step, separate evaluation afterwards, idle time between stages, or steps lost to a crash
-after the last checkpoint. Runs before November 23, 2026 (including sft-v3, the current model's first stage) started
-the clock at the first training step, leaving out startup: a minute or two per stage. Pretraining counts startup with
-`--count_startup=true`, off by default so speedruns stay comparable with earlier ones.
+after the last checkpoint.
 Inspiration includes <a href="https://github.com/karpathy/nanochat/tree/master">nanochat</a>,
 <a href="https://github.com/KellerJordan/modded-nanogpt">the NanoGPT speedrun</a>, and
 <a href="https://github.com/openai/parameter-golf/">OpenAI Parameter Golf</a>.
@@ -150,6 +148,9 @@ SmolLM2, are well ahead: that gap is data volume, which a 24-hour budget on one 
   judged after a short SFT, on GSM8K, SVAMP and SQuAD reading.
 - **Budget accounting:** `budget.py` sums the training time along a checkpoint's whole lineage, so a variant started from a
   saved stage can't quietly exceed 24 hours.
+  Runs before November 23, 2026 (including sft-v3, the current model's first stage) started the clock at the first
+  training step, leaving out startup: a minute or two per stage. Pretraining counts startup with
+  `--count_startup=true`, off by default so speedruns stay comparable with earlier ones.
 
 ## Speedruns
 
