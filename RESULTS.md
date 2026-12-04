@@ -1683,6 +1683,47 @@ Planted bugs carry tells real mistakes don't (a number found nowhere in the prob
 and undoing an edit to a right program is a different skill from finding a misreading in one's own. Self-play is
 closed here at this scale: phase 1 (a saboteur) and an Absolute Zero-style code proposer were not run.
 
+## Speedrun ideas: a compiled loss, parallel blocks, Polar Express, NorMuon (35)
+
+**Speed only, in 5-minute runs** of 19a/33a's 45-minute recipe (12×512, v1 data). These change how fast the same
+training runs, not what it computes:
+
+| Change | tok/s | Peak memory |
+|---|---:|---:|
+| Baseline (two runs) | 57,216 / 57,898 | 6.6 GB |
+| `compile_loss`: the full-softmax head and loss compiled together (two runs) | 59,169 / 58,731 | 5.86 GB |
+| `sampled_on_cpu`: sampled-softmax candidates picked with the batch on the CPU, no GPU sync per micro-batch | 58,066 | 6.6 GB |
+| The same, on top of `compile_loss` | 59,157 | 5.86 GB |
+| Next micro-batch built on a background thread | 55,644 | 6.6 GB |
+
+- **The compiled loss is free speed:** it never builds the fp32 copy of the logits (1 GB per micro-batch), so the
+  full-softmax phase (the last 15% here) runs about 18% faster and the run as a whole about 2.5% faster. The 24-hour
+  recipe spends its last 20% in that phase at 1024 context, so it should gain at least as much there; not yet
+  measured.
+- CPU candidate selection is within noise (under 1%), and the background thread is slower, since it competes with
+  the training loop for the GIL. The thread was removed; `sampled_on_cpu` stays, off.
+
+**45-minute runs**, baseline with `compile_loss`, two seeds each, run alternately on one evening at a steady CPU load of
+about 5 (a peer session's jobs). That load makes every run about 3% slower than 33a's nearly idle ones, so today's
+baseline scores 1.1728 against 33a's 1.1701: compare within this table only.
+
+| Run | Change | Weighted BPB | FineWeb-Edu | FineMath | Tokens | tok/s |
+|---|---|---:|---:|---:|---:|---:|
+| 35a | baseline | 1.1725 / 1.1731 | 1.2023 / 1.2036 | 1.1029 / 1.1017 | 160M | 59.3k |
+| 35b | parallel attention + MLP: one RMSNorm, q/k/v and MLP-in as one matmul | 1.1788 / 1.1773 | 1.2084 / 1.2073 | 1.1098 / 1.1072 | 164-165M | 60.9-61.2k |
+| 35c | Polar Express coefficients in Muon's orthogonalization | 1.1721 / 1.1731 | 1.2022 / 1.2036 | 1.1019 / 1.1019 | 159-160M | 58.9-59.3k |
+| 35d | NorMuon: per-neuron second-moment normalization of Muon's update, β2 0.95 | **1.1720 / 1.1718** | 1.2020 / 1.2024 | 1.1020 / 1.1006 | 158-159M | 58.6-58.7k |
+
+- **Parallel blocks lose 0.005** on both seeds despite 2.6% more tokens: at 48M parameters the MLP gains from reading
+  the attention output of its own layer. PaLM found the quality cost vanishing only at 62B.
+- **Polar Express ties** (-0.0002 on average): its singular values come out closer to 1 (0.87-1.13 against
+  0.74-1.14 for the fixed quintic on random 512×2048 matrices), and that doesn't matter to training here.
+- **NorMuon gains 0.0009 on average** (both seeds better, by 0.0005 and 0.0013) with 1.3% fewer tokens. That's a tenth
+  of the 0.01 margin, the same size as free value residual's 45-minute gain (33), which didn't show at 3 hours.
+  Not adopted. A candidate to carry into a 3-hour run together with other small gains, if a fourth base is trained.
+- Accepted: `compile_loss` (free speed, same training). Code: `train.py --compile_loss --sampled_on_cpu
+  --parallel_block --polar_express --normuon_beta2`.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
