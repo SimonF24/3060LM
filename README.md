@@ -221,8 +221,10 @@ moved to this mix to suit a chat model and RL on math.
 
 ## Setup
 
-Requires Python 3.12 and a CUDA GPU. `torch.compile` also needs the Python headers (`sudo apt install python3.12-dev`
-on Ubuntu).
+Requires Python 3.12 or later (runs on 3.14, Ubuntu 26.04) and a CUDA GPU. `torch.compile` also needs the Python
+headers and venv support (`sudo apt install python3-dev python3-venv` on Ubuntu). The first compiled run after a fresh
+install, or after the compile cache in /tmp is cleared, spends about a minute compiling kernels inside its timed budget
+(20% fewer tokens in a 5-minute run), so run something short first before a timed comparison.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
