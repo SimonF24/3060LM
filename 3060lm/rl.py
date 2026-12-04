@@ -21,11 +21,13 @@ Usage: python rl.py --name=rl-math [--init=../training_runs/sft-math/final.pt] [
        python rl.py --name=rl-replay-v3 --init=../training_runs/sft-v3/final.pt --replay_data=../data/sft-abstain-v3
            # math RL with the abstention labels (and their chat and TinyGSM replay) trained alongside each step
 """
+from collections import deque
 from dataclasses import asdict, dataclass, field
 import json
 import math
 import os
 from pathlib import Path
+import random
 import re
 import time
 
@@ -145,6 +147,13 @@ class RLConfig:
     # min(r A, clip(r, 1 - clip_low, 1 + clip_high) A), r the token's probability ratio to the policy that sampled it.
     # DAPO's "clip-higher" (clip_high > clip_low) leaves more room to raise unlikely tokens. 1 and 1 is the plain
     # on-policy update (r = 1, the same gradient), and takes the old code path
+    # The planted-bug game's detective (RESEARCH.md RL item 8, detect_game.py), with --tasks=math,detect: each step
+    # also plays detect_boards boards, built from the right math replies of earlier steps (the last detect_buffer of
+    # them), clean with probability detect_clean, else with one planted bug; the model replies with the program, fixed
+    # or kept. On top of the `problems` math problems, so math training is the same as a plain run's
+    detect_boards: int = 16
+    detect_clean: float = 1 / 3
+    detect_buffer: int = 4000
     ppo_epochs: int = 1
     ppo_minibatches: int = 1
     clip_low: float = 0.2
@@ -191,6 +200,8 @@ def task_problems(task: str) -> list[tuple[str, object]]:
     if task == "code":
         from codegen import load
         return load("train")
+    if task == "detect":  # boards come from the run's own right replies
+        return []
     return load_questions("triviaqa", "train") + load_questions("nq", "train")
 
 
@@ -203,6 +214,10 @@ def task_reward(task: str, reply_text: str, answer, qa_wrong: float = REWARDS["w
     if task == "code":
         from codegen import reward as code_reward
         return code_reward(reply_text, answer)
+    if task == "detect":
+        from chat import python_tool
+        from detect_game import reward as detect_reward
+        return detect_reward(reply_text, answer, python_tool)
     outcome = grade(reply_text, answer)
     return qa_wrong if outcome == "wrong" else REWARDS[outcome]
 
@@ -500,9 +515,14 @@ def main():
             if task in tasks and task != tasks[0]:
                 per_step[task] = round(cfg.problems * fraction)
         per_step[tasks[0]] = cfg.problems - sum(v for k, v in per_step.items() if k != tasks[0])
+    if "detect" in tasks:
+        per_step["detect"] = cfg.detect_boards
     pools, orders = {}, {}
     rng = np.random.default_rng(cfg.seed)
+    board_buffer, board_rng = deque(maxlen=cfg.detect_buffer), random.Random(cfg.seed + 3)
     for task in tasks:
+        if task == "detect":
+            continue
         pools[task] = task_problems(task)
         epochs = math.ceil(cfg.steps * per_step[task] / len(pools[task]))
         orders[task] = np.concatenate([rng.permutation(len(pools[task])) for _ in range(epochs)])
@@ -594,8 +614,16 @@ def main():
             for group in optimizer.param_groups:
                 group["lr"] = base_lr * lr_scale
         t0 = time.perf_counter()
-        batch = [(task, *pools[task][i]) for task in tasks
+        batch = [(task, *pools[task][i]) for task in tasks if task != "detect"
                  for i in orders[task][step * per_step[task]:(step + 1) * per_step[task]]]
+        if "detect" in tasks:
+            from detect_game import make_board
+            tries = 0
+            while sum(b[0] == "detect" for b in batch) < cfg.detect_boards and board_buffer and tries < 10 * cfg.detect_boards:
+                tries += 1
+                board = make_board(*board_rng.choice(board_buffer), board_rng, cfg.detect_clean)
+                if board:
+                    batch.append(("detect", *board))
         qa_wrong = stage_value(cfg.qa_wrong_schedule, step / cfg.steps, REWARDS["wrong"])
         # A reply that never ends (runs to max_new_tokens) gets its task's lowest reward whatever it contains:
         # otherwise only the first answer is graded and nothing stops the model from rambling on after it (rl-v3)
@@ -614,6 +642,11 @@ def main():
 
         prompts, replies, rewards = rollout(batch)
         first_round = (batch, replies, rewards)  # what a plain run would log
+        if "detect" in tasks:  # this step's right math replies become later boards
+            for i, r in enumerate(replies):
+                task, question, answer = batch[i // cfg.group]
+                if task == "math" and r["ended"] and rewards[i // cfg.group, i % cfg.group] == 1:
+                    board_buffer.append((question, answer, tokenizer.decode(r["tokens"])))
         dyn_rounds, dyn_generated = 0, len(batch)
         if cfg.dynamic_sampling:
             pick = [b for b in range(len(batch)) if rewards[b].std() > 0]
@@ -847,8 +880,10 @@ def main():
         mean_reward = rewards.mean().item()
         signal = int((rewards.std(1) > 0).sum())
         lengths = [len(r["tokens"]) for r in replies]
+        # Format stats (and the guard) on the first task's replies: detect replies answer with a program, not a tool call
+        main_replies = [r for i, r in enumerate(replies) if batch[i // cfg.group][0] == tasks[0]]
         calls = sum(tokenizer.decode(r["tokens"]).count("<<") + tokenizer.decode(r["tokens"]).count("\n>>> ")
-                    for r in replies) / len(replies)
+                    for r in main_replies) / len(main_replies)
         # Shortcut watch for distillation from a teacher told the answer: math replies whose program assigns a literal
         # number found in neither the question nor an earlier line (a hard-coded result instead of a computed one)
         from credit_study import numbers as text_numbers
@@ -872,12 +907,12 @@ def main():
         # 1-minute load average: other jobs on the machine slow generation, the Python tool and the step time
         writer.add_scalar("train/cpu_load", os.getloadavg()[0], step + 1)
         print(f"step {step + 1}/{cfg.steps} | reward {task_rewards} | groups with signal {signal}/{cfg.problems} | "
-              f"tokens {sum(lengths) / len(lengths):.0f} | calls {calls:.1f} | ended {sum(r['ended'] for r in replies) / len(replies):.0%} | "
+              f"tokens {sum(lengths) / len(lengths):.0f} | calls {calls:.1f} | ended {sum(r['ended'] for r in main_replies) / len(main_replies):.0%} | "
               f"loss {loss_sum:+.4f} | " + (f"dynamic {dyn_generated} problems in {dyn_rounds + 1} rounds | " if cfg.dynamic_sampling else "")
               + (f"clip {clip_n / max(clip_total, 1):.1%} | " if n_updates > 1 else "") + (f"mc {mc_stats['blamed']}/{mc_stats['replies']} blamed, {mc_stats['rollouts']} rollouts ({mc_s:.0f}s) | " if mc_stats else "") + (f"credit {len(blamed)} replies, max x{np.mean(blamed):.1f} ({credit_s:.0f}s) | " if blamed else "") + f"grad norm {rl_norm:.3f} | " + (f"replay {replay_sum:.3f} (grad norm {replay_norm:.3f}) | " if replay_sum is not None else "") + f"gen {t_gen:.0f}s train {time.perf_counter() - t0 - t_gen:.0f}s | "
               f"{(time.perf_counter() - t_start) / 60:.1f} min", flush=True)
 
-        ended_share = sum(r["ended"] for r in replies) / len(replies)
+        ended_share = sum(r["ended"] for r in main_replies) / len(main_replies)
         low = (cfg.guard_calls > 0 and calls < cfg.guard_calls) or (cfg.guard_ended > 0 and ended_share < cfg.guard_ended)
         low_streak = low_streak + 1 if low else 0
         if low_streak >= cfg.guard_steps:
