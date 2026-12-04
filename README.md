@@ -115,6 +115,11 @@ SmolLM2, are well ahead: that gap is data volume, which a 24-hour budget on one 
 
 - **RL for search alone** collapsed into always abstaining: at this size the model couldn't find answers in passages
   it retrieved (9% of the time), so answering never paid. Reading practice (SQuAD) before search fixed part of it.
+- **Better use of each RL batch:** DAPO's dynamic sampling (only groups whose replies disagree) and several clipped
+  updates per batch (PPO with clip-higher) both land within noise of plain GRPO, at 2.3-2.7x the time.
+- **Self-play (a planted-bug game):** trained to find and fix one-line bugs planted in its own correct programs, the
+  model goes from 27% to 72% on held-out boards, but repairs its own real mistakes no more often (2%) and math doesn't
+  improve.
 - **Token-level credit in RL** (telling the model which tokens of a wrong reply were wrong). The model's own
   log-probs with the worked solution in context mostly measure style and collapsed RL; Monte Carlo values find planted
   bugs (88-96%) but don't improve RL; Gemma-2-9B, told the answer, fixes our model's wrong programs in one or two
@@ -352,8 +357,11 @@ The original arXiv/PubMed pipeline (EDA notebook, preprocessing, tokenizer, data
 12. ~~**Last practical ideas**~~: free and dynamic value residual (within noise at 3 hours), mixture-of-experts MLPs
     (37-46% slower here), bidirectional prompt attention in SFT (worse on a causally pretrained base). rl-vote-read-r1-v3
     is the final model for the time-limited setting.
-13. **Next: research questions** ([RESEARCH.md](RESEARCH.md#backlog)), starting with better querying: how much of
-    factual QA is lost to searches that don't find the answer, and whether the model can learn to search better.
+13. ~~**Research questions on RL signal**~~ ([RESEARCH.md](RESEARCH.md#rl-with-verifiable-rewards-math-and-code)):
+    token-level credit (teacher log-probs, Monte Carlo values, Gemma-2-9B's fixes), DAPO-style batch use, and a
+    self-play bug-fixing game. Each signal checks out on its own terms, none moves math beyond rerun noise: at 84M,
+    RL's ceiling is set by the model, not by how much the reward says. A larger model told the answer can rework its
+    mistakes (9B: 38% of its never-solved problems vs 11% for fresh tries), the loop to revisit at a larger scale.
 
 ## System Specs
 

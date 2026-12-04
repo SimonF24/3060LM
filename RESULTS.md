@@ -1680,8 +1680,8 @@ the model's real wrong programs (to be repaired without the answer):
 The detective skill is learned (training reward 0.22 to 0.6-0.8) and holds on held-out boards, but it doesn't
 transfer: real mistakes aren't repaired any more often, and GSM8K / SVAMP are at or below plain RL's (within noise).
 Planted bugs carry tells real mistakes don't (a number found nowhere in the problem, an operator that breaks units),
-and undoing an edit to a right program is a different skill from finding a misreading in one's own. Phase 1 (a
-saboteur) not run.
+and undoing an edit to a right program is a different skill from finding a misreading in one's own. Self-play is
+closed here at this scale: phase 1 (a saboteur) and an Absolute Zero-style code proposer were not run.
 
 ## Target-text validation BPB (`targetval.py`)
 

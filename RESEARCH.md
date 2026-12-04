@@ -101,6 +101,15 @@ should pair the curriculum with a shorter or shallower warmdown and checkpoint a
 
 ### RL with verifiable rewards (math and code)
 
+**Where this section ended (December 2026).** Items 6-8 tried to give math RL more signal than a pass/fail reward
+per reply: token-level credit (a teacher's log-probs, Monte Carlo values, a 9B model's fixes), better use of each
+batch (dynamic sampling, several clipped updates), and a self-play detective game. Every signal that could be checked
+was real (Monte Carlo and Gemma-2-9B find planted bugs 88-98% of the time; the detective learns its game), and none
+moved GSM8K or SVAMP beyond the noise of plain GRPO reruns (39.7-40.3 / 54.5-56.6), while most cost 2-3x the time.
+RL's gain comes in its first 50 steps whatever is added, so the limit looks like the 84M model's capacity rather than
+the training signal. Closed at this scale; worth revisiting with a larger model, where rework from a known answer (the
+"check the back of the book" loop) already works at 9B.
+
 Math RL on GSM8K is the core of post-training; code has no RL and no eval yet. Every task here uses rl.py's reward
 for unfinished replies (the lowest reward, since rl-v3 learned to ramble after answering) and its gradient-norm
 logging. In order:
@@ -163,7 +172,7 @@ logging. In order:
    reference-conditioned teacher of item 6 as a per-token critic. Even random checked edits give the detective a
    supervised task, so it degrades gracefully at 84M. Others: proposer-solver on code output prediction (codegen.py),
    coder against tester. Related: debate (Irving et al. 2018), SPIN (2024), SPAG/adversarial taboo (2024), SPIRAL
-   (2025), prover-verifier games (2024); the gains reported are on models of billions of parameters. Phase 0 run (RESULTS.md, planted-bug game): a detective trained on random planted bugs fixes 72% of held-out ones exactly (from 27%) and keeps 80% of clean programs (from 40%), but repairs the model's real mistakes no more often (1.7%) and leaves GSM8K / SVAMP at or below plain RL. Detection of planted bugs doesn't transfer to the model's own errors. Still untried: a saboteur, which would be rewarded for bugs the detective misses and might come to resemble real mistakes; an Absolute Zero-style proposer on code tasks (the task is the program, so it's verifiable by construction; code output prediction with fixed problems tied).
+   (2025), prover-verifier games (2024); the gains reported are on models of billions of parameters. Phase 0 run (RESULTS.md, planted-bug game): a detective trained on random planted bugs fixes 72% of held-out ones exactly (from 27%) and keeps 80% of clean programs (from 40%), but repairs the model's real mistakes no more often (1.7%) and leaves GSM8K / SVAMP at or below plain RL. Detection of planted bugs doesn't transfer to the model's own errors. Closed at this scale. Not run: a saboteur, rewarded for bugs the detective misses, which might come to resemble real mistakes; an Absolute Zero-style proposer on code tasks (the task is the program, so it's verifiable by construction; code output prediction with fixed problems tied).
 
 ## Retrieval instead of memorization
 
