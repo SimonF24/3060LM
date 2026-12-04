@@ -67,6 +67,10 @@ class Config:
     attention_layers: list = field(default_factory=list)  # with mixer=recurrent, the layers that keep attention
     bigram_rows: int = 0
     align_starts: bool = False  # start every training window at a document boundary
+    parallel_block: bool = False  # model.py TransformerConfig.parallel_block
+    # speed only (the same training, computed faster)
+    sampled_on_cpu: bool = False  # pick the sampled softmax's candidates with the batch on the CPU: no GPU sync per micro-batch
+    compile_loss: bool = False  # compile the full-softmax head and loss together, so the fp32 logits aren't materialized
     # optimization
     batch_size: int = 16
     seq_len: int = 512
@@ -86,6 +90,8 @@ class Config:
     beta2: float = 0.999
     muon_lr: float = 0.0  # if > 0, 2D hidden layer weights use Muon at this LR, everything else stays on AdamW
     muon_momentum: float = 0.95
+    polar_express: bool = False  # Muon orthogonalizes with Polar Express's per-iteration coefficients
+    normuon_beta2: float = 0.0  # if > 0, NorMuon's per-neuron normalization of Muon's update (0.95 in the paper)
     muon_momentum_start: float = 0.0  # if > 0, Muon momentum ramps from this to muon_momentum over the first 300 steps
     warmup_steps: int = 0
     warmdown_frac: float = 0.0  # fraction of the time budget spent linearly decaying the LR to min_lr_frac
@@ -174,6 +180,11 @@ class MixedSource:
         self.weights /= self.weights.sum()
 
     def get_batch(self, batch_size: int, seq_len: int) -> tuple[torch.Tensor, torch.Tensor]:
+        batch = self.cpu_batch(batch_size, seq_len).to("cuda", non_blocking=True)
+        return batch[:, :-1], batch[:, 1:]
+
+    def cpu_batch(self, batch_size: int, seq_len: int) -> torch.Tensor:
+        """(batch_size, seq_len + 1) token windows in pinned CPU memory."""
         sources = self.rng.choice(len(self.names), size=batch_size, p=self.weights)
         rows = []
         for s in sources:
@@ -184,9 +195,36 @@ class MixedSource:
                 starts = self.doc_starts[self.names[s]]
                 i = min(starts[self.rng.integers(0, len(starts))], len(arr) - seq_len - 1)
             rows.append(arr[i:i + seq_len + 1])
-        batch = torch.from_numpy(np.stack(rows).astype(np.int64)).pin_memory()
+        return torch.from_numpy(np.stack(rows).astype(np.int64)).pin_memory()
+
+
+class BatchFeeder:
+    """Micro-batches for the training loop: windows from a MixedSource and, for the sampled softmax with
+    sampled_on_cpu, the candidate rows (the batch's targets plus k random ids, sorted and unique) with the targets
+    mapped to positions in them, all computed on the CPU so the GPU never waits on a data-dependent size. (Building the
+    next micro-batch on a background thread was 3% slower in a 5-minute check: the thread competes for the GIL.)"""
+
+    def __init__(self, data: MixedSource, cfg):
+        self.data, self.cfg = data, cfg
+        self.rng = np.random.default_rng(cfg.seed + 1)  # separate from the data's, so window order doesn't change
+
+    def build(self, batch_size: int, seq_len: int, sampled: bool):
+        batch = self.data.cpu_batch(batch_size, seq_len)
+        if not sampled:
+            return batch, None, None
+        targets = batch[:, 1:].numpy()
+        candidates = np.unique(np.concatenate([targets.ravel(),
+                                               self.rng.integers(0, self.cfg.vocab_size, self.cfg.sampled_k)]))
+        mapped = np.searchsorted(candidates, targets)
+        return batch, torch.from_numpy(candidates).pin_memory(), torch.from_numpy(mapped).pin_memory()
+
+    def get(self, batch_size: int, seq_len: int, sampled: bool):
+        """(inputs, targets, candidates or None) on the GPU; targets index into candidates when they're given."""
+        batch, candidates, mapped = self.build(batch_size, seq_len, sampled and self.cfg.sampled_on_cpu)
         batch = batch.to("cuda", non_blocking=True)
-        return batch[:, :-1], batch[:, 1:]
+        if candidates is None:
+            return batch[:, :-1], batch[:, 1:], None
+        return batch[:, :-1], mapped.to("cuda", non_blocking=True), candidates.to("cuda", non_blocking=True)
 
 
 @torch.no_grad()
@@ -246,12 +284,40 @@ class BatchedMuon(torch.optim.Optimizer):
     matmuls instead of one at a time, which keeps the GPU much busier on small matrices. The state and param group
     keys match torch.optim.Muon's, so checkpoints from either load into the other.
     """
+    # Polar Express (Amsel et al. 2025, arXiv 2505.16932, Algorithm 1): a minimax-optimal quintic per iteration, each
+    # but the last divided by 1.01, 1.01^3, 1.01^5 for stability, on an input normalized to 1/1.01 of its norm
+    POLAR_EXPRESS = [(8.28721201814563, -23.595886519098837, 17.300387312530933),
+                     (4.107059111542203, -2.9478499167379106, 0.5448431082926601),
+                     (3.9486908534822946, -2.908902115962949, 0.5518191394370137),
+                     (3.3184196573706015, -2.488488024314874, 0.51004894012372),
+                     (2.300652019954817, -1.6689039845747493, 0.4188073119525673),
+                     (1.891301407787398, -1.2679958271945868, 0.37680408948524835),
+                     (1.8750014808534479, -1.2500016453999487, 0.3750001645474248),
+                     (1.875, -1.25, 0.375)]
+
     def __init__(self, params, lr: float, weight_decay: float = 0.0, momentum: float = 0.95, nesterov: bool = True,
                  ns_coefficients: tuple = (3.4445, -4.7750, 2.0315), eps: float = 1e-7, ns_steps: int = 5,
-                 adjust_lr_fn: str | None = None):
+                 adjust_lr_fn: str | None = None, polar_express: bool = False, normuon_beta2: float = 0.0):
+        """polar_express: Polar Express's per-iteration coefficients instead of the fixed quintic. normuon_beta2 > 0:
+        NorMuon (Li et al. 2025, arXiv 2510.05491, Algorithm 1): each row (output neuron) of the orthogonalized update
+        is divided by the square root of an EMA of its mean square, then the whole update is rescaled to RMS 0.2 * lr
+        (this replaces adjust_lr_fn)."""
         super().__init__(params, dict(lr=lr, weight_decay=weight_decay, momentum=momentum, nesterov=nesterov,
                                       ns_coefficients=ns_coefficients, eps=eps, ns_steps=ns_steps,
-                                      adjust_lr_fn=adjust_lr_fn))
+                                      adjust_lr_fn=adjust_lr_fn, polar_express=polar_express,
+                                      normuon_beta2=normuon_beta2))
+
+    @staticmethod
+    def polar_express(x: torch.Tensor, steps: int, eps: float) -> torch.Tensor:
+        """Polar Express on a batch of matrices (batch, rows, cols) with rows <= cols, in bf16."""
+        table = BatchedMuon.POLAR_EXPRESS
+        table = [(a / 1.01, b / 1.01 ** 3, c / 1.01 ** 5) for a, b, c in table[:-1]] + [table[-1]]
+        x = x.bfloat16()
+        x = x / (x.norm(dim=(-2, -1), keepdim=True) * 1.01 + eps)
+        for a, b, c in table[:steps] + [table[-1]] * max(0, steps - len(table)):
+            gram = x @ x.mT
+            x = torch.baddbmm(x, torch.baddbmm(gram, gram, gram, beta=b, alpha=c), x, beta=a)
+        return x
 
     @staticmethod
     def orthogonalize(x: torch.Tensor, coefficients: tuple, steps: int, eps: float) -> torch.Tensor:
@@ -282,10 +348,28 @@ class BatchedMuon(torch.optim.Optimizer):
             for (rows, cols), index in shapes.items():
                 batch = torch.stack([updates[i] for i in index])
                 tall = rows > cols
-                ortho = self.orthogonalize(batch.mT if tall else batch, group["ns_coefficients"], group["ns_steps"],
-                                           group["eps"])
+                if group.get("polar_express"):
+                    ortho = self.polar_express(batch.mT if tall else batch, group["ns_steps"], group["eps"])
+                else:
+                    ortho = self.orthogonalize(batch.mT if tall else batch, group["ns_coefficients"],
+                                               group["ns_steps"], group["eps"])
                 if tall:
                     ortho = ortho.mT
+                if group.get("normuon_beta2", 0) > 0:
+                    beta2 = group["normuon_beta2"]
+                    ortho = ortho.float()
+                    second = [self.state[params[i]].setdefault("row_second_moment",
+                                                               torch.zeros(rows, 1, device=ortho.device))
+                              for i in index]
+                    moment = torch.stack(second)
+                    moment.lerp_(ortho.square().mean(dim=-1, keepdim=True), 1 - beta2)
+                    for buffer, value in zip(second, moment.unbind()):
+                        buffer.copy_(value)
+                    ortho = ortho / (moment.sqrt() + 1e-8)
+                    # per matrix: RMS 0.2 * lr, as match_rms_adamw gives an orthogonal update
+                    ortho = ortho * (0.2 * math.sqrt(rows * cols) / ortho.norm(dim=(-2, -1), keepdim=True))
+                    torch._foreach_add_([params[i] for i in index], list(ortho.unbind()), alpha=-group["lr"])
+                    continue
                 if group["adjust_lr_fn"] == "match_rms_adamw":
                     lr = group["lr"] * 0.2 * math.sqrt(max(rows, cols))
                 elif group["adjust_lr_fn"] in (None, "original"):
@@ -318,7 +402,8 @@ def build_optimizers(model, cfg: Config) -> list[tuple[torch.optim.Optimizer, fl
     if muon_params:
         # match_rms_adamw scales the update to 0.2 * lr per entry, so LRs are on a similar scale to AdamW
         optimizers.append((BatchedMuon(muon_params, lr=cfg.muon_lr, weight_decay=0.0,
-                                       momentum=cfg.muon_momentum, adjust_lr_fn="match_rms_adamw"),
+                                       momentum=cfg.muon_momentum, adjust_lr_fn="match_rms_adamw",
+                                       polar_express=cfg.polar_express, normuon_beta2=cfg.normuon_beta2),
                            cfg.muon_lr))
     print(f"AdamW: {sum(p.numel() for p in adamw_params) / 1e6:.1f}M params, "
           f"Muon: {sum(p.numel() for p in muon_params) / 1e6:.1f}M params")
@@ -368,6 +453,7 @@ def main():
                                   dynamic_value_residual=cfg.dynamic_value_residual,
                                   moe_experts=cfg.moe_experts, moe_top_k=cfg.moe_top_k,
                                   bigram_rows=cfg.bigram_rows, mixer=cfg.mixer, attention_layers=cfg.attention_layers,
+                                  parallel_block=cfg.parallel_block,
                                   tokenizer=cfg.tokenizer)
     model = Transformer(model_cfg).cuda()
     n_params = sum(p.numel() for p in model.parameters())
@@ -375,6 +461,14 @@ def main():
     optimizers = build_optimizers(model, cfg)
     train_model = torch.compile(model) if cfg.compile else model
     data = MixedSource(cfg.data_dir, cfg.mix, cfg.seed, cfg.align_starts)
+    feeder = BatchFeeder(data, cfg)
+
+    def full_ce(hidden, weight, targets):
+        logits = hidden @ weight.T
+        if model_cfg.logit_softcap > 0:
+            logits = model_cfg.logit_softcap * torch.tanh(logits / model_cfg.logit_softcap)
+        return F.cross_entropy(logits.float().flatten(0, 1), targets.flatten())
+    full_loss = torch.compile(full_ce) if cfg.compile_loss else None
     ema = None
     teacher = None
     if cfg.teacher:
@@ -443,20 +537,27 @@ def main():
         if cfg.mix_schedule:
             data.set_mix(stage_value(cfg.mix_schedule, progress, cfg.mix))
         for _ in range(grad_accum):
-            inputs, targets = data.get_batch(cfg.batch_size * cfg.seq_len // seq_len, seq_len)
+            sampled = cfg.sampled_k > 0 and progress < cfg.sampled_until
+            inputs, targets, candidates = feeder.get(cfg.batch_size * cfg.seq_len // seq_len, seq_len, sampled)
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                if cfg.sampled_k > 0 and progress < cfg.sampled_until:
+                if sampled:
                     hidden = train_model(inputs, return_hidden=True)
-                    random_ids = torch.randint(0, cfg.vocab_size, (cfg.sampled_k,), device=targets.device)
-                    candidates = torch.cat([targets.flatten(), random_ids]).unique()
+                    if candidates is None:
+                        random_ids = torch.randint(0, cfg.vocab_size, (cfg.sampled_k,), device=targets.device)
+                        candidates = torch.cat([targets.flatten(), random_ids]).unique()
+                        targets = torch.searchsorted(candidates, targets)
                     logits = hidden @ model.vocab_projection.weight[candidates].T
-                    targets = torch.searchsorted(candidates, targets)
+                elif full_loss is not None and teacher is None:
+                    hidden = train_model(inputs, return_hidden=True)
+                    logits = None
                 else:
                     logits = train_model(inputs)
                 if teacher is not None:
                     with torch.no_grad():
                         teacher_logits = teacher_forward(inputs).logits[..., :cfg.vocab_size]
                     loss, ce = loss_fn(logits, teacher_logits, targets, cfg.distill_alpha, cfg.distill_temp)
+                elif logits is None:
+                    loss = ce = full_loss(hidden, model.vocab_projection.weight, targets)
                 else:
                     loss = ce = F.cross_entropy(logits.float().flatten(0, 1), targets.flatten())
             (loss / grad_accum).backward()
@@ -510,6 +611,9 @@ def main():
                   f"{train_time / 60:.1f} min): {run_dir / 'stop.pt'}", flush=True)
             return
 
+    t0 = time.perf_counter()
+    torch.cuda.synchronize()  # without per-step syncs the GPU can still be finishing queued steps: count that time
+    train_time += time.perf_counter() - t0
     if ema is not None:
         with torch.no_grad():
             for k, p in model.named_parameters():

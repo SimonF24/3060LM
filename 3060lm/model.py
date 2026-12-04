@@ -63,6 +63,9 @@ class TransformerConfig:
     tokenizer: str = "tokenizer/stem32k.json"  # the tokenizer the model was trained with, relative to the repo root
     mixer: str = "attention"
     attention_layers: list = field(default_factory=list)
+    # Parallel block (GPT-J, PaLM): attention and MLP both read one RMSNorm of the block's input and their outputs are
+    # summed into the residual; the q, k, v and MLP input projections run as one matmul (separate matrices for Muon)
+    parallel_block: bool = False
     
     def __post_init__(self):
         if self.model_dim % self.num_heads != 0:
@@ -292,7 +295,13 @@ class TransformerBlock(nn.Module):
             self.glu_gate = nn.Linear(config.model_dim, expanded_dim, bias=False)
         
         self.attention_prenorm = nn.RMSNorm(config.model_dim)
-        self.mlp_prenorm = nn.RMSNorm(config.model_dim)
+        if config.parallel_block:
+            if self.recurrent or config.moe_experts:
+                raise ValueError("parallel_block needs attention layers and a dense MLP")
+            self.input_projs = [self.q_proj, self.k_proj, self.v_proj, self.mlp_expand] + (
+                [self.glu_gate] if config.activation == "swiglu" else [])
+        else:
+            self.mlp_prenorm = nn.RMSNorm(config.model_dim)
         if config.qk_norm:
             self.q_norm = nn.RMSNorm(config.head_dim)
             self.k_norm = nn.RMSNorm(config.head_dim)
@@ -319,9 +328,13 @@ class TransformerBlock(nn.Module):
         # Compute multi-head attention
         head_outputs = []
         # Project to query, key, and value for each head
-        q = self.q_proj(x)
-        k = self.k_proj(x)
-        v = self.v_proj(x)
+        if self.config.parallel_block:
+            fused = x @ torch.cat([p.weight for p in self.input_projs]).T.to(x.dtype)
+            q, k, v, *mlp_in = fused.split([p.out_features for p in self.input_projs], dim=-1)
+        else:
+            q = self.q_proj(x)
+            k = self.k_proj(x)
+            v = self.v_proj(x)
         if self.recurrent:
             return self.recurrent_forward(x, x_orig, q, k, v, v_first, cache, slot)
         # Reshape to (batch_size, seq_len, num_heads, head_dim)
@@ -373,6 +386,12 @@ class TransformerBlock(nn.Module):
         attn_out = attn_out.transpose(1, 2).reshape(batch_size, seq_len, model_dim)
         # Perform the output projection to mix information across heads
         x = self.attention_out_proj(attn_out)
+        if self.config.parallel_block:
+            if self.config.activation == "swiglu":
+                mlp_out = self.mlp_contract(mlp_in[0] * F.silu(mlp_in[1]))
+            else:
+                mlp_out = self.mlp_contract(F.relu(mlp_in[0]) ** 2)
+            return x_orig + x + mlp_out, v_first
         # Apply first residual
         x = x + x_orig
         x_orig = x
