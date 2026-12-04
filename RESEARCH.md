@@ -163,7 +163,7 @@ logging. In order:
    reference-conditioned teacher of item 6 as a per-token critic. Even random checked edits give the detective a
    supervised task, so it degrades gracefully at 84M. Others: proposer-solver on code output prediction (codegen.py),
    coder against tester. Related: debate (Irving et al. 2018), SPIN (2024), SPAG/adversarial taboo (2024), SPIRAL
-   (2025), prover-verifier games (2024); the gains reported are on models of billions of parameters.
+   (2025), prover-verifier games (2024); the gains reported are on models of billions of parameters. Phase 0 run (RESULTS.md, planted-bug game): a detective trained on random planted bugs fixes 72% of held-out ones exactly (from 27%) and keeps 80% of clean programs (from 40%), but repairs the model's real mistakes no more often (1.7%) and leaves GSM8K / SVAMP at or below plain RL. Detection of planted bugs doesn't transfer to the model's own errors. Still untried: a saboteur, which would be rewarded for bugs the detective misses and might come to resemble real mistakes; an Absolute Zero-style proposer on code tasks (the task is the program, so it's verifiable by construction; code output prediction with fixed problems tied).
 
 ## Retrieval instead of memorization
 

@@ -1660,6 +1660,29 @@ settings, with the format guard on (it never fired). Full GSM8K / SVAMP at step 
 - Neither gets past the plateau: with the same problems and reward, better use of each batch doesn't raise the
   ceiling, which points to the model (or the reward's coverage of what it gets wrong), not the optimizer.
 
+## Planted-bug game, phase 0: the detective (`detect_game.py`, `rl.py --tasks=math,detect`)
+
+RESEARCH.md RL item 8. Each RL step plays 16 boards on top of the usual 32 math problems: a board is a GSM8K
+training problem and one of the model's own right programs from an earlier step, clean (a third) or with one planted
+bug (a number, operator or variable edit in one line that changes the output). The model replies with the program,
+fixed or kept: 1 for a right output with exactly the right edit (only the planted line; none on a clean board), 0.5 for
+a right output with other edits, 0 otherwise. (A first probe asked for "Line N: fix" and got that form once in 320
+replies; the model rewrites the program instead, so that became the format.) From `sft-vote-read-r1-v3`, 100 steps,
+56 min. Held-out check (`detect_eval.py`, greedy): 394 boards from right replies to GSM8K test questions, and 300 of
+the model's real wrong programs (to be repaired without the answer):
+
+| | buggy boards fixed exactly | clean boards kept | real mistakes repaired | GSM8K / SVAMP (full) |
+|---|---:|---:|---:|---:|
+| start (sft-vote-read-r1-v3) | 27.3% | 40.3% | 2.0% | 37.0 / 58.0 |
+| plain RL (rl-vote-read-r1-v3) | 24.2% | 41.0% | 3.0% | 39.7 / 56.6 |
+| math + detective (rl-detect-v3) | **72.3%** | **79.9%** | 1.7% | 38.2 / 54.2 |
+
+The detective skill is learned (training reward 0.22 to 0.6-0.8) and holds on held-out boards, but it doesn't
+transfer: real mistakes aren't repaired any more often, and GSM8K / SVAMP are at or below plain RL's (within noise).
+Planted bugs carry tells real mistakes don't (a number found nowhere in the problem, an operator that breaks units),
+and undoing an edit to a right program is a different skill from finding a misreading in one's own. Phase 1 (a
+saboteur) not run.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
