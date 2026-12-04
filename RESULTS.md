@@ -1637,6 +1637,29 @@ unchanged. Right replies keep a flat advantage. λ = 1. Two extra forward passes
   as an advantage multiplier (on-policy distillation), with the outcome reward keeping the format honest. All of
   these need a guard on format drift (calls per reply, replies that end) before an eval would notice.
 
+## GRPO refinements: dynamic sampling and several clipped updates per batch (`rl.py`)
+
+RESEARCH.md RL item 7. Both from `sft-vote-read-r1-v3`, 100 steps of 32 problems × 16 replies, the plain runs'
+settings, with the format guard on (it never fired). Full GSM8K / SVAMP at step 100:
+
+| | GSM8K / SVAMP | training time |
+|---|---:|---:|
+| plain GRPO (rl-vote-read-r1-v3) | 39.7 / 56.6 | 26.3 min |
+| plain GRPO, rerun (rl-control-rerun) | 40.3 / 54.5 | 45.2 min (CPU contention) |
+| dynamic sampling (rl-dyn-v3) | 41.7 / 54.5 | 71.7 min |
+| 2 epochs × 2 minibatches, clip [0.8, 1.28] (rl-ppo-e2m2-v3) | 39.7 / 54.9 | 59.9 min |
+
+- **Dynamic sampling** (DAPO): groups whose 16 replies all get the same reward are dropped and more problems generated
+  until 32 groups carry signal (up to two extra rounds). About half the groups give no signal, so most steps take a
+  second round: 2.7x the plain run's time. GSM8K is 1.4 points above the better plain run (standard error 1.4), SVAMP
+  the same; within noise, at well over twice the cost. At equal time it loses, since plain RL's gain comes in the
+  first 50 steps.
+- **Several clipped updates per batch** (PPO / DAPO clip-higher): four optimizer steps per batch on the clipped
+  surrogate. Ties plain GRPO at 2.3x the time; the clip binds on about 0.1-0.2% of tokens at lr 2e-5, so the extra
+  updates are close to on-policy and add little that one larger step wouldn't.
+- Neither gets past the plateau: with the same problems and reward, better use of each batch doesn't raise the
+  ceiling, which points to the model (or the reward's coverage of what it gets wrong), not the optimizer.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base

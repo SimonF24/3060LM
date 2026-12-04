@@ -150,7 +150,7 @@ logging. In order:
    model's reading test). The question: does better RL get past the 50-step plateau, or is the plateau the model's?
    Also a reward variant, low priority: a group-relative length reward (shorter among a group's correct replies
    scores higher, as in Kimi k1.5) instead of a fixed per-token penalty, since it needs no λ and keeps its pull as
-   replies shrink. Our math replies are already ~85 tokens, mostly the program, so there's little to gain here.
+   replies shrink. Our math replies are already ~85 tokens, mostly the program, so there's little to gain here. Tested (RESULTS.md, GRPO refinements): dynamic sampling 41.7 / 54.5 GSM8K / SVAMP at 2.7x the time and 2 epochs × 2 minibatches with clip-higher 39.7 / 54.9 at 2.3x, against plain runs at 39.7-40.3 / 54.5-56.6; both within noise. The plateau isn't the optimizer's. Not run: the KL sweep, the length reward.
 8. **Self-play with a verifiable game.** AlphaZero's game was the task and its rules picked the winner; for an LM the
    game has to be checkable without a judge and transfer to the task. Design rule: self-play adds something only when
    one player's output is the other's input. A race to solve the same problem (fewest tokens, say) has no interaction,
