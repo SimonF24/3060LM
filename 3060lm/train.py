@@ -144,6 +144,11 @@ def check_init_from(saved: dict, cfg) -> None:
     current = asdict(cfg)
     different = [f"{k}: {saved[k]} vs {current[k]}" for k in INIT_FROM_SAME if k in saved and k in current
                  and saved[k] != current[k]]
+    # A shorter warmdown is the same schedule up to the save point if its decay starts there or later (the LR is
+    # constant until then in both)
+    if (saved.get("warmdown_frac") != current["warmdown_frac"] and 0 < current["warmdown_frac"] < saved["warmdown_frac"]
+            and 1 - current["warmdown_frac"] >= saved.get("stop_at", 1) - 1e-9):
+        different = [d for d in different if not d.startswith("warmdown_frac:")]
     if different:
         raise ValueError("init_from needs the same model and schedule as the run that saved it: " + "; ".join(different))
     if saved.get("stop_at", 0) <= 0:
