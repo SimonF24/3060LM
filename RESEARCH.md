@@ -82,10 +82,21 @@ seed before it's accepted.
    reward in any QA RL (this replay variant included) and as the threshold for relabelling with samples (answer if right
    in at least 37.5% of them). Greedy-only relabelling doesn't use the reward values. The score at -0.25 is reported as
    `score_025` beside the +1 / 0 / -1 one (RESULTS.md, after rl-abstain).
-4. **All of TinyGSM, on a base pretrained with code.** The TinyGSM paper reports about 63% on GSM8K at 125M
-   parameters with all 12.3M problems (recalled, not re-read; its models were pretrained on code, and its headline
-   results pair the generator with a separate verifier, so check which setup the 125M figure is before relying on
-   it). 41% is probably not this size's limit either way.
+4. **Much more TinyGSM, moved partly into pretraining.** Checked in the paper (Liu et al. 2023, arXiv 2312.09241,
+   2026-12-05): the 125M figure is the generator alone, pass@1 63.1% (Table 1; 350M 65.9%, 1.3B 68.2%), and the
+   verifier is a separate step (125M+125M, best of 48: 68.9%; the 81.5% headline is 1.3B+1.3B). The base is
+   Phi-1.5-tiny, pretrained on Phi-1.5's data (described only by reference). From random initialization the same
+   fine-tuning reaches 53.1% at 125M (Appendix B, Table 2; setup not given), above our 41% after RL, so the gap isn't
+   mainly the pretraining. Fine-tuning: Adam, LR 1e-4, batch 1024, up to 20k steps, over 12.3M question-solution
+   pairs (11.0M unique questions, 1.8B tokens): about 20M examples, so roughly 1.6 passes and 3B tokens if examples
+   aren't packed (epochs not stated). Their data ablation: going from a third to two thirds of the data gained about
+   10 points, the last third little.
+   Against our budget: sft-v3 trained about 1.36B tokens in total (chat, reading and search included) in 14 h, one
+   pass over 12 of 17 shards. Their fine-tuning alone, at our 84M and 34k tok/s, would be about 25 h, more than all of
+   post-training. So the realistic test is moving TinyGSM into pretraining time: a fourth base whose warmdown or
+   mid-training is heavy in TinyGSM (the 24-hour run's last 20% is about 600M tokens, a third of it task-like now),
+   sized with the warmdown data test (measurement item 3) and judged by GSM8K after the usual SFT and RL. Our own
+   scaling still rises with data (1 shard 10.5%, 8 shards 30.6%, 12 shards and the rest 34.7% before RL).
 5. **Bidirectional prompt attention in SFT (prefix-LM).** Tried (sft-bidir-v3, RESULTS.md): on a causally pretrained base it's worse almost everywhere (retrieved reading -3.2, GSM8K -3.0, chat loss +0.013); only bidirectional pretraining (research ideas) could tell if it helps. Original note: let prompt tokens attend to each other in both directions,
    so the passage is read knowing the question, and keep generation causal. A mask change, applied in SFT only, on a
    base pretrained causally. Test on SQuAD reading with the question first and last, and on GSM8K. Cheap enough to
