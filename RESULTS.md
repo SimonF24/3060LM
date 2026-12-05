@@ -1724,6 +1724,28 @@ baseline scores 1.1728 against 33a's 1.1701: compare within this table only.
 - Accepted: `compile_loss` (free speed, same training). Code: `train.py --compile_loss --sampled_on_cpu
   --parallel_block --polar_express --normuon_beta2`.
 
+**Follow-ups (36), one night at a load of about 1:**
+
+- **`compile_loss` on the 24-hour recipe** (16×640, 1024 context and the mid-training mix for the last 20%), 5-minute
+  runs: 33,133 / 33,115 tok/s against 32,499 (+1.9%), and peak memory 6.19 GB against 8.42, since the logits at 1024
+  context are twice as large. (A first baseline run, 28,742, compiled its own graph inside its budget and is left out.)
+- **The batch-size throughput gap is gone.** In 03 every batch-64+ run was 6% slower than batch 32, cause unknown.
+  Now tok/s rises with gradient accumulation, as it should (3-minute runs, repeats agree to 0.1%): 51.4k at 1, 56.5k
+  at 2, 59.6k at 4, 61.1k at 8. Whatever caused it went with the code of the time (AdamW, full softmax, no batch
+  schedule). Closed without profiling.
+- **NorMuon at 3 hours** (16×640 recipe, seed 1337, both with `compile_loss`): 1.1033 against 1.1043 for the
+  same-night baseline (28b, the same recipe and seed months earlier, scored 1.1041). Every source is better, by
+  0.0005-0.0018 (FineMath most). That's the same 0.001 as at 45 minutes, so this gain, unlike free value residual's,
+  holds at the longer run, but it's a third of the seed spread at 3 hours (0.0034 between 28b and 30d) and a tenth of
+  the margin. Together with free value residual (0.0014 against its paired run, 34a) it makes two consistent
+  0.001-size gains: worth bundling into a fourth base, and confirming with a second seed first, but no reason to train
+  one on their own.
+
+| Run | Weighted | FineWeb-Edu | FineMath | ClimbMix | python-edu | Wiki | Tokens | tok/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 36f baseline | 1.1043 | 1.1475 | 1.0036 | 1.0668 | 0.8163 | 1.3994 | 369M | 34.2k |
+| 36g NorMuon | **1.1033** | 1.1469 | 1.0018 | 1.0662 | 0.8147 | 1.3987 | 368M | 34.0k |
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
