@@ -1819,6 +1819,34 @@ initialization. Same evaluations as 37. Peer sessions held a steady CPU load of 
   about 150M tokens of TinyGSM, about a million problems, which shards 13-16 (unused by any SFT) hold several times
   over. Whether more than 25% pays, or TinyGSM before the decay, are the next questions for this test.
 
+## Warmdown test: more TinyGSM, or TinyGSM earlier (39)
+
+Two follow-ups to F (25% TinyGSM in a 20% warmdown, 38), from 37's seed-1337 trunk, both on the 20% warmdown and
+drawing from `tinygsm13all` (all of shard 13: 673k problems, 88M tokens; F used its first 25M):
+
+- **G** 40% TinyGSM in the last 20% (midtrain24 35%, web 25%).
+- **H** TinyGSM from 60%: 15% during 60-80%, at the constant peak LR, then F's mix (25%) for the last 20%.
+
+G and H see about the same number of TinyGSM tokens (about 29M; F about 18M); H spreads them over twice as long and
+starts them at the peak LR.
+
+| Ending | Weighted BPB | Wiki | Mid-training val | GSM8K solutions | MBPP | Chat val loss | GSM8K | SVAMP | Reading |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A current (37) | **1.1131** | 1.3829 | 0.7153 | 0.9233 | **0.8846** | 1.977 | 5.5% | 18.5% | 39.6% |
+| E 20% warmdown (37) | 1.1133 | **1.3783** | 0.6970 | 0.9075 | 0.8818 | **1.929** | 7.6% | 20.0% | 40.4% |
+| F 25% TinyGSM, last 20% (38) | 1.1246 | 1.3846 | **0.6962** | 0.8804 | 0.8859 | 1.931 | 10.3% | 25.8% | 40.3% |
+| G 40% TinyGSM, last 20% | 1.1361 | 1.3896 | 0.6957 | **0.8641** | 0.9022 | 1.934 | 12.4% | 26.6% | 40.2% |
+| H 15% from 60%, then 25% | 1.1266 | 1.3865 | 0.6972 | 0.8706 | 0.8911 | 1.933 | **14.9%** | **30.5%** | **40.5%** |
+
+- **Earlier beats more.** With the same TinyGSM tokens, H gains GSM8K +2.5 and SVAMP +3.9 over G for a third of G's
+  BPB cost (+0.002 over F against +0.0115). Against F, H is GSM8K +4.6 (about 5 standard errors) and SVAMP +4.7, for
+  0.002 BPB. Chat loss and reading are level across F, G and H.
+- **More in the decay alone gives less per token:** G's 11M extra TinyGSM tokens over F buy GSM8K +2.1 and SVAMP +0.8
+  for 0.0115 BPB; it also loses MBPP BPB (0.9022 against 0.8859), the code the displaced python-edu tokens taught.
+- So the trend from 37 continues: TinyGSM at the peak LR, followed by the decay, is where it pays. The warmdown test
+  can't vary anything before 60% (that's the trunk), so how much earlier and how much more is for full 3-hour runs.
+  One trunk and one seed for G and H (F and the 20% warmdown replicated on a second trunk, 38).
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base

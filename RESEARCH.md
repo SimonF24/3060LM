@@ -39,6 +39,9 @@ RESULTS.md).
    everywhere. Replicated on a second trunk (38): the TinyGSM mix on the 20% warmdown nearly doubles GSM8K after the short
    SFT (10.3% / 10.1% vs 5.5% / 6.1%), SVAMP +7-8, chat loss -0.046, for +0.0115 general BPB. The recipe for a fourth
    base; open: the TinyGSM share (above 25%?) and whether it should start before the decay.
+   Answered (39): with the same TinyGSM tokens, starting at 60% (15%, then 25% in the decay) beats 40% in the decay
+   alone: GSM8K 14.9% vs 12.4% (10.3% for F), SVAMP 30.5% vs 26.6%, for +0.002 BPB over F against +0.0115. Earlier
+   than 60%, and the share there, need full 3-hour runs (before the save point).
 
 ### Base model for the third model
 
