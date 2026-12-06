@@ -1794,6 +1794,31 @@ of 2 points on GSM8K or 4 on SVAMP are about 2-2.5 standard errors (single trunk
 - **Next:** C's mix on E's schedule, the obvious combination, is untested; it can branch from the same trunk. If the
   gains add, a fourth base would use both, with more TinyGSM (5 shards unused by SFT) sized for 24 hours.
 
+## Warmdown test, replicated: TinyGSM on a 20% warmdown (38)
+
+Overnight after 37: **F**, C's mix (25% TinyGSM in the last 20%) on E's schedule (20% warmdown), from 37's trunk; then
+a second trunk on seed 1338 (same recipe, saved at 60%) with endings A, E and F, to check 37 on new data order and
+initialization. Same evaluations as 37. Peer sessions held a steady CPU load of about 3 throughout, as in 37.
+
+| Ending | Seed | Weighted | Mid-training val | GSM8K solutions | Chat val loss | GSM8K | SVAMP | Reading |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| A current | 1337 / 1338 | 1.1131 / 1.1130 | 0.7153 / 0.7146 | 0.9233 / 0.9217 | 1.977 / 1.975 | 5.5% / 6.1% | 18.5% / 19.4% | 39.6% / 39.0% |
+| E 20% warmdown | 1337 / 1338 | 1.1133 / 1.1135 | 0.6970 / 0.6962 | 0.9075 / 0.9033 | 1.929 / 1.927 | 7.6% / 7.6% | 20.0% / 20.4% | 40.4% / 39.3% |
+| C + TinyGSM | 1337 | 1.1214 | 0.7140 | 0.9005 | 1.979 | 7.4% | 22.6% | 38.9% |
+| **F TinyGSM + 20% warmdown** | 1337 / 1338 | 1.1246 / 1.1245 | 0.6962 / 0.6954 | **0.8804 / 0.8776** | **1.931 / 1.930** | **10.3% / 10.1%** | **25.8% / 27.4%** | 40.3% / 39.8% |
+
+- **37 replicates.** On the second trunk, E again ties A on general BPB (+0.0005), lowers chat loss by 0.049 (0.048
+  on the first) and gains on GSM8K solutions (-0.018), GSM8K (+1.5) and SVAMP (+1.0).
+- **The two changes add, and more than add on math.** F gains GSM8K +4.8 / +4.0 and SVAMP +7.3 / +8.0 over A on the two
+  trunks, against +2.0 / +4.1 for TinyGSM alone and +2.1 / +1.5 for the shorter warmdown alone (seed 1337). It keeps
+  E's chat loss and reading. With a 20% warmdown the TinyGSM data arrives at the peak LR and gets the whole decay.
+- **The cost:** general BPB +0.0115 on both seeds, from the quarter of the last 20%'s web tokens TinyGSM displaces
+  (C alone: +0.008); Wikipedia +0.002, so it's web text the model sees less of, not knowledge lost. That's above
+  the 0.01 speedrun margin, but the model's purpose is chat and math, as with mid-training's accepted 0.007 (32).
+- **For a fourth base:** a 20% warmdown with TinyGSM in it. At 24 hours the last 20% is about 600M tokens, so 25% is
+  about 150M tokens of TinyGSM, about a million problems, which shards 13-16 (unused by any SFT) hold several times
+  over. Whether more than 25% pays, or TinyGSM before the decay, are the next questions for this test.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base

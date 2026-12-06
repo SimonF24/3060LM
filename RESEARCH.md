@@ -36,7 +36,9 @@ RESULTS.md).
    First run (37, RESULTS.md): from one 3-hour trunk, 25% TinyGSM in the last 20% gains 0.023 on GSM8K-solution BPB
    and GSM8K +2.0 / SVAMP +4.1 after the short SFT; a 20% warmdown in place of 40% ties on general BPB and gains on
    everything task-like (chat loss -0.048, GSM8K +2.1); Luo et al.'s floor at a third of the peak plus EMA loses
-   everywhere. Next: the TinyGSM mix with the 20% warmdown, from the same trunk.
+   everywhere. Replicated on a second trunk (38): the TinyGSM mix on the 20% warmdown nearly doubles GSM8K after the short
+   SFT (10.3% / 10.1% vs 5.5% / 6.1%), SVAMP +7-8, chat loss -0.046, for +0.0115 general BPB. The recipe for a fourth
+   base; open: the TinyGSM share (above 25%?) and whether it should start before the decay.
 
 ### Base model for the third model
 
