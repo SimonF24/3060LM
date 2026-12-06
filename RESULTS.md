@@ -1746,6 +1746,54 @@ baseline scores 1.1728 against 33a's 1.1701: compare within this table only.
 | 36f baseline | 1.1043 | 1.1475 | 1.0036 | 1.0668 | 0.8163 | 1.3994 | 369M | 34.2k |
 | 36g NorMuon | **1.1033** | 1.1469 | 1.0018 | 1.0662 | 0.8147 | 1.3987 | 368M | 34.0k |
 
+## Warmdown test: TinyGSM, a gentler decay, a shorter warmdown (37)
+
+The first use of the warmdown test (RESEARCH.md, measurement 3). One 3-hour trunk (16×640, tokenizer v2, mix 23a,
+the mid-training recipe, `compile_loss`) trained to 60% of its budget and saved there (step 11,007, 219M tokens); five
+endings continued from that file, so they differ only in how they end (same data order up to 80%, no seed noise
+between them):
+
+- **A** current: linear decay to 0 over the last 40%; the last 20% at 1024 context with 35% midtrain24.
+- **B** A with the LR floor at a third of the peak (`min_lr_frac=0.33`, Luo et al. 2025's moderate decay) and the
+  evaluated weights an EMA (0.999) over the warmdown.
+- **C** A with 25% TinyGSM in the last 20% (`tinygsm13`: 193k problems of shard 13, used by no SFT or RL set; 25M
+  tokens), taken from the web sources; midtrain24 stays at 35%.
+- **D** C with B's floor and EMA.
+- **E** A with a 20% warmdown: constant LR until 80%, then linear decay to 0, so the decay and the mid-training mix
+  start together.
+
+BPB (lower is better; GSM8K solutions, MBPP and docstrings from targetval.py), then the 1024-context downstream check
+(the same short SFT for every ending, greedy GSM8K and SVAMP with the Python tool, SQuAD reading on 3,000 items):
+
+| Ending | Weighted | Wiki | Mid-training val | GSM8K solutions | MBPP | Chat val loss | GSM8K | SVAMP | Reading |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A current | **1.1131** | 1.3829 | 0.7153 | 0.9233 | 0.8846 | 1.9774 | 5.5% | 18.5% | 39.6% |
+| B floor ⅓ + EMA | 1.1239 | 1.4070 | 0.7711 | 0.9507 | 0.8854 | 2.0042 | 5.3% | 18.1% | 38.5% |
+| C + TinyGSM | 1.1214 | 1.3876 | 0.7140 | **0.9005** | 0.8901 | 1.9785 | 7.4% | **22.6%** | 38.9% |
+| D C + floor ⅓ + EMA | 1.1279 | 1.4085 | 0.7671 | 0.9260 | 0.8858 | 2.0031 | **7.7%** | 21.3% | 38.7% |
+| E 20% warmdown | 1.1133 | **1.3783** | **0.6970** | 0.9075 | **0.8818** | **1.9291** | 7.6% | 20.0% | **40.4%** |
+
+Standard errors: about 0.6-0.7 points for GSM8K at these rates, 1.2-1.3 for SVAMP, 0.9 for reading, so differences
+of 2 points on GSM8K or 4 on SVAMP are about 2-2.5 standard errors (single trunk, single seed).
+
+- **The gentle decay loses at this scale.** B is worse than A on everything, including the targeted text it's meant
+  to protect (GSM8K solutions +0.027, mid-training val +0.056, chat loss +0.027), and D gives back most of C's BPB
+  gain; downstream math is level (B vs A, D vs C within noise). B and D change two things, the floor and the EMA, so
+  which one costs isn't separated; the likely one is the floor: with 72 minutes of warmdown, ending at a third of the
+  peak leaves the weights noisier than a decay to zero, which a 0.999 EMA (about the last thousand steps) doesn't
+  undo. Luo et al.'s gains were 0.4-0.6 benchmark points at 1.5B and 30B tokens with a quality curriculum; not
+  adopted here.
+- **A 20% warmdown is free on general BPB and better on everything task-like.** E ties A on weighted BPB (+0.0002)
+  and is better on Wikipedia (-0.005), mid-training val (-0.018), GSM8K solutions (-0.016) and MBPP, and after the
+  short SFT its chat loss is 0.048 lower (the largest chat difference between any two bases so far), GSM8K +2.1,
+  SVAMP +1.5, reading +0.8. Two things change together: more time at the peak LR, and the mid-training data meeting
+  the whole decay instead of its second half.
+- **TinyGSM in the warmdown works.** C is 0.023 better on GSM8K solutions for 0.008 on weighted BPB (it displaces a
+  quarter of the web tokens), and after the short SFT GSM8K +2.0 and SVAMP +4.1, the largest SVAMP gain of any base
+  change; reading is level (-0.7) and chat unchanged.
+- **Next:** C's mix on E's schedule, the obvious combination, is untested; it can branch from the same trunk. If the
+  gains add, a fourth base would use both, with more TinyGSM (5 shards unused by SFT) sized for 24 hours.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base

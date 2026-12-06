@@ -33,6 +33,10 @@ RESULTS.md).
    targeted sets (math, code, chat, reading) and for the mid-training mix, and it works only with item 2's
    target-text numbers, since general BPB counts these as a loss. One fixed checkpoint also takes seed noise out of
    the comparison: differences come from the warmdown alone.
+   First run (37, RESULTS.md): from one 3-hour trunk, 25% TinyGSM in the last 20% gains 0.023 on GSM8K-solution BPB
+   and GSM8K +2.0 / SVAMP +4.1 after the short SFT; a 20% warmdown in place of 40% ties on general BPB and gains on
+   everything task-like (chat loss -0.048, GSM8K +2.1); Luo et al.'s floor at a third of the peak plus EMA loses
+   everywhere. Next: the TinyGSM mix with the 20% warmdown, from the same trunk.
 
 ### Base model for the third model
 

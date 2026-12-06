@@ -408,7 +408,8 @@ def build_optimizers(model, cfg: Config) -> list[tuple[torch.optim.Optimizer, fl
         # match_rms_adamw scales the update to 0.2 * lr per entry, so LRs are on a similar scale to AdamW
         optimizers.append((BatchedMuon(muon_params, lr=cfg.muon_lr, weight_decay=0.0,
                                        momentum=cfg.muon_momentum, adjust_lr_fn="match_rms_adamw",
-                                       polar_express=cfg.polar_express, normuon_beta2=cfg.normuon_beta2),
+                                       polar_express=getattr(cfg, "polar_express", False),
+                                       normuon_beta2=getattr(cfg, "normuon_beta2", 0.0)),
                            cfg.muon_lr))
     print(f"AdamW: {sum(p.numel() for p in adamw_params) / 1e6:.1f}M params, "
           f"Muon: {sum(p.numel() for p in muon_params) / 1e6:.1f}M params")
