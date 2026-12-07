@@ -42,6 +42,9 @@ RESULTS.md).
    Answered (39): with the same TinyGSM tokens, starting at 60% (15%, then 25% in the decay) beats 40% in the decay
    alone: GSM8K 14.9% vs 12.4% (10.3% for F), SVAMP 30.5% vs 26.6%, for +0.002 BPB over F against +0.0115. Earlier
    than 60%, and the share there, need full 3-hour runs (before the save point).
+   Answered (40): with the same TinyGSM tokens, starting at 0% or 40% ties starting at 60% (two seeds for 0% and 60%:
+   GSM8K 13.7% / 13.7% and 14.9% / 14.6%), so the recipe is TinyGSM before the decay, timing flexible. Next for this
+   line: a fourth 24-hour base on H's schedule.
 
 ### Base model for the third model
 

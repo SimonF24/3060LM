@@ -1847,6 +1847,36 @@ starts them at the peak LR.
   can't vary anything before 60% (that's the trunk), so how much earlier and how much more is for full 3-hour runs.
   One trunk and one seed for G and H (F and the 20% warmdown replicated on a second trunk, 38).
 
+## When should TinyGSM start? Full 3-hour runs, two seeds (40)
+
+H (39) put TinyGSM in at 60%, at the constant peak LR, the earliest the warmdown test can reach. Full 3-hour runs
+test earlier starts, each with H's total of about 29M TinyGSM tokens (from `tinygsm13all`) and the same last 20%
+(20% warmdown, 25% TinyGSM, 35% midtrain24):
+
+- **40a** 3.75% TinyGSM from the start.
+- **40b** 7.5% from 40% (identical to H's trunk up to 40%: same seed, same source order).
+
+Then H on 38's seed-1338 trunk and 40a as a full seed-1338 run, for second seeds. CPU load varied from 3 to 7 across
+these runs (peer sessions at nice 10-19) without moving throughput (33.4-33.8k tok/s, 361-365M tokens).
+
+| Run | TinyGSM before 80% | Seed | Weighted | GSM8K solutions | MBPP | Chat val loss | GSM8K | SVAMP | Reading |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| A current (37/38) | none, 40% warmdown | 1337 / 1338 | 1.1131 / 1.1130 | 0.9233 / 0.9217 | 0.8846 / 0.8741 | 1.977 / 1.975 | 5.5% / 6.1% | 18.5% / 19.4% | 39.6% / 39.0% |
+| F (38) | none | 1337 / 1338 | 1.1246 / 1.1245 | 0.8804 / 0.8776 | 0.8859 / 0.8850 | 1.931 / 1.930 | 10.3% / 10.1% | 25.8% / 27.4% | 40.3% / 39.8% |
+| H (39) | 15% from 60% | 1337 / 1338 | 1.1266 / 1.1268 | 0.8706 / 0.8702 | 0.8911 / 0.8825 | 1.933 / 1.933 | **14.9% / 14.6%** | 30.5% / 30.3% | 40.5% / 39.9% |
+| 40a | 3.75% from the start | 1337 / 1338 | 1.1246 / 1.1247 | 0.8748 / 0.8676 | 0.8903 / 0.8769 | **1.928 / 1.928** | 13.7% / 13.7% | 31.0% / 28.3% | 40.2% / 39.9% |
+| 40b | 7.5% from 40% | 1337 | 1.1257 | 0.8700 | 0.8876 | 1.931 | 14.4% | 29.8% | 38.7% |
+
+- **H replicates:** 14.6% / 30.3% on the second seed against 14.9% / 30.5%. Over two seeds, TinyGSM before the decay
+  (H, 40a) gives GSM8K 13.7-14.9% against 10.1-10.3% for the same tokens' worth of the decay-only F and 5.5-6.1% for
+  the current recipe.
+- **When it starts hardly matters, as long as it's before the decay.** Averaged over two seeds, H (from 60%) is
+  14.75% / 30.4% and 40a (throughout) 13.7% / 29.65%: H is ahead by 1.05 GSM8K points, about 1.2 standard errors of
+  the difference, while 40a is 0.002 better on general BPB and 0.005 on chat loss. 40b sits between them.
+- **For a fourth base:** either schedule; H's (15% from 60%, then 25% in a 20% warmdown) has the slight math edge and
+  puts all TinyGSM in the last 40%, which keeps the first 60% identical to a plain run (useful for saved trunks).
+  At 24 hours that's about 90M + 150M tokens of TinyGSM, about 1.6M problems: shards 13-16 hold about 2.7M.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
