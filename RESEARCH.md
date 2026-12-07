@@ -64,7 +64,7 @@ seed before it's accepted.
 | Idea | Why try it | Source |
 |---|---|---|
 | Multi-token prediction | Extra training signal per token, and a little pressure to plan beyond the next token. Gloeckle et al. (2024) found it hurt models under about 1B parameters, so expect a loss at our size | NanoGPT speedrun #53 |
-| Polar Express coefficients and NorMuon | Tried (35-36, RESULTS.md): Polar Express ties; NorMuon gains 0.001 at 45 minutes (both seeds) and again at 3 hours (every source), a tenth of the margin: bundle it with free value residual into a fourth base, after a second 3-hour seed | NanoGPT speedrun |
+| Polar Express coefficients and NorMuon | Tried (35-36, RESULTS.md): Polar Express ties; NorMuon gains 0.001 at 45 minutes (both seeds) and again at 3 hours (every source), a tenth of the margin: with free value residual on the new recipe (41): -0.0027 / -0.0030 BPB on two same-seed pairs, downstream a tie; kept for the fourth base | NanoGPT speedrun |
 | Batches loaded on a background thread | Tried (35): 3% slower, the thread competes for the GIL; picking the sampled candidates on the CPU (no GPU sync) is within noise | Our profile |
 | Fused full-softmax loss | Done (35-36, `--compile_loss`): head and loss compiled together, 2-2.5% faster and 0.7 GB (45-minute recipe) to 2.2 GB (24-hour recipe) less memory | Our profile |
 | Profile the throughput gap | Closed (36): tok/s now rises with gradient accumulation (51.4k at 1 to 61.1k at 8); the 03 gap went with the code of the time | Our runs |

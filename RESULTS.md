@@ -1877,6 +1877,27 @@ these runs (peer sessions at nice 10-19) without moving throughput (33.4-33.8k t
   puts all TinyGSM in the last 40%, which keeps the first 60% identical to a plain run (useful for saved trunks).
   At 24 hours that's about 90M + 150M tokens of TinyGSM, about 1.6M problems: shards 13-16 hold about 2.7M.
 
+## NorMuon and free value residual on the new recipe (41)
+
+Both changes gained about 0.001 BPB alone (NorMuon 35-36, free value residual 33-34), under the 0.01 margin. Tested
+together on H's recipe (TinyGSM 15% from 60%, then 25% in a 20% warmdown), full 3-hour runs on seeds 1337 and 1338,
+each against H on the same seed (same initialization and data order):
+
+| Run | Seed | Weighted | FineWeb-Edu | FineMath | Wiki | GSM8K solutions | Chat val loss | GSM8K | SVAMP | Reading | Tokens | tok/s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| H (39) | 1337 | 1.1266 | 1.1682 | 1.0296 | 1.3865 | 0.8706 | 1.933 | 14.9% | 30.5% | 40.5% | 363M | 33.6k |
+| H + NorMuon + free VR | 1337 | **1.1239** | 1.1656 | 1.0267 | 1.3842 | 0.8677 | 1.931 | 15.3% | 29.0% | 40.1% | 356M | 33.0k |
+| H (39) | 1338 | 1.1268 | 1.1683 | 1.0300 | 1.3871 | 0.8702 | 1.933 | 14.6% | 30.3% | 39.9% | 364M | 33.7k |
+| H + NorMuon + free VR | 1338 | **1.1238** | 1.1654 | 1.0266 | 1.3852 | 0.8623 | 1.925 | 14.6% | 30.7% | 38.7% | 358M | 33.1k |
+
+- **The BPB gain adds up and replicates:** -0.0027 and -0.0030, on every source, with 1.7% fewer tokens (NorMuon's
+  per-step cost). About the sum of the two single gains, and the same-seed pairs agree to 0.0003, so it's real,
+  though under a third of the speedrun margin.
+- **Downstream it's a tie:** GSM8K +0.4 / 0.0, SVAMP -1.5 / +0.4, reading -0.4 / -1.2, chat loss -0.002 / -0.008,
+  all within noise.
+- Kept for the fourth base, since it's consistent and costs nothing downstream; it would be dropped if it ever
+  complicated anything (resuming from older checkpoints, for example).
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
