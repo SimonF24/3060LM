@@ -1898,6 +1898,22 @@ each against H on the same seed (same initialization and data order):
 - Kept for the fourth base, since it's consistent and costs nothing downstream; it would be dropped if it ever
   complicated anything (resuming from older checkpoints, for example).
 
+## The fourth base (`long-640-v4`)
+
+16×640 for 24 hours (startup counted), long-640's recipe with the changes from 35-41: `compile_loss`, NorMuon and
+free value residual, a 20% warmdown, and TinyGSM (shards 13-14, 1.34M problems, 180M tokens, used by no SFT or RL set)
+at 15% from 60% and 25% in the last 20%, beside midtrain24's 35%. One attempt, no restarts; 109,215 steps, 2,877M
+tokens at 33.3k tok/s (long-640: 34.0k; NorMuon costs about 1.5%).
+
+| Base | Weighted | FineWeb-Edu | FineMath | ClimbMix | python-edu | Wiki | GSM8K solutions | MBPP | HellaSwag | PIQA | ARC-e | ARC-c |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| long-640 (third model) | **1.0161** | **1.0632** | **0.9062** | **0.9887** | **0.7321** | | 0.8097 | 0.7905 | 31.4 | 62.1 | 46.2 | 24.5 |
+| long-640-v4 | 1.0299 | 1.0761 | 0.9220 | 1.0011 | 0.7500 | 1.2843 | **0.7460** | **0.7901** | 31.4 | 61.9 | 45.4 | 24.2 |
+
+(Benchmarks are acc_norm.) As at 3 hours: general BPB 0.014 worse, since TinyGSM displaces a fifth of the last 40%'s
+web tokens, GSM8K-solution BPB 0.064 better, MBPP level, and the multiple-choice benchmarks within a standard error.
+Post-training follows with the third model's recipe, starting with the combined SFT (`sft-v4`, sft-v3's data).
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
