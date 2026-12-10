@@ -1952,6 +1952,27 @@ restart resumes from the last checkpoint, whose training time is what budget.py 
 post-v4.sh checkpoints SFT every 5 minutes, kills a run 5 minutes after its last heartbeat, and watches the labelling
 jobs through an optional heartbeat in `chat.generate` (`HEARTBEAT_FILE`).
 
+**Test-time majority vote** (`chat.py --pass_k=16 --temperature=1.0`, as for rl-abstain-v3 above): GSM8K maj@16
+**49.9%** (maj@8 48.5%, pass@16 71.3%), SVAMP 62.3% (pass@16 82.7%), against 44.1 / 59.0% greedy; the third
+model's earlier vote reached 46.8 / 58.7%. A single T=1.0 sample is again below greedy (38.7 / 54.8%).
+
+**Half the SFT's TinyGSM** (`training_runs/night-t6.sh`): the base saw TinyGSM in pretraining and its lead shrinks
+through post-training, so the combined SFT with 6 TinyGSM shards instead of 12 (sft-t6, everything else as sft-v3:
+742k rows against 1,325k), then the same post-training:
+
+| Stage | Full SFT: GSM8K / SVAMP | Half the TinyGSM: GSM8K / SVAMP |
+|---|---:|---:|
+| Combined SFT | **39.5 / 56.5%** | 34.7 / 51.9% |
+| Reading SFT | **36.7 / 56.5%** | 31.9 / 51.7% |
+| Abstention SFT | **37.8 / 56.7%** | 32.8 / 52.4% |
+| Math RL, 150 steps | **41.9 / 59.2%** | 38.4 / 55.8% |
+| Final (posteval) | **44.1 / 59.0%** | 41.3 / 53.9% |
+
+TriviaQA score +0.067 (12.1% correct, 5.5% wrong) against +0.062, code and multiple choice level, chat val loss 1.544
+against 1.579, in 12.8 h against 19.5 h. Math loses 2.8 GSM8K points (about 1.4 standard errors) and 5.1 on SVAMP
+(2.3): pretraining TinyGSM adds to SFT TinyGSM rather than replacing it, and RL narrows but doesn't close the gap. The
+6.7 h saved would have to buy more than that; the full recipe stays.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base
