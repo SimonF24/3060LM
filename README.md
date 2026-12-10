@@ -22,22 +22,22 @@ change against it. Every run, including the ones that didn't help, is in [RESULT
 
 ## Results
 
-**The current model is rl-vote-read-r1-v3** (`training_runs/current/final.pt`), an 84M-parameter model. It solves
-grade-school math by writing Python that a sandboxed tool runs: GSM8K 39.7%, and 56.6% on SVAMP, which it never trains
+**The current model is rl-vote-read-r1-v4** (`training_runs/current/final.pt`), an 84M-parameter model. It solves
+grade-school math by writing Python that a sandboxed tool runs: GSM8K 44.1%, and 59.0% on SVAMP, which it never trains
 on. For factual questions it searches Wikipedia and is trained to say "I don't know" when unsure: on TriviaQA it
-answers 10.2% correctly and 4.5% wrongly, so it's right 69% of the time it answers. A majority vote over 16 samples
+answers 12.5% correctly and 6.3% wrongly, so it's right 66% of the time it answers. A majority vote over 16 samples
 reaches 46.8% on GSM8K (an earlier model, reported separately since it's test-time compute).
 
-| | Model 1 (rl-curriculum) | Model 2 (rl-abstain) | Model 3 (rl-abstain-v3) | Model 3, short recipe + 2 vote rounds (rl-vote-r2-50-v3) | **Model 3 + reading SFT, 1 vote round (rl-vote-read-r1-v3)** |
-|---|---:|---:|---:|---:|---:|
-| Parameters, pretraining tokens | 101M, 2.15B | 101M, 2.15B | 84M, 2.94B | 84M, 2.94B | 84M, 2.94B |
-| GSM8K (test, with the Python tool) | 33.6% | **40.8%** | 40.4% | 40.7% | 39.7% |
-| SVAMP (all 1,000, never trained on) | 51.6% | 55.8% | 55.1% | **57.2%** | 56.6% |
-| TriviaQA with search: correct / wrong | 0.0 / 0.8% | 7.5 / 7.8% | 7.5 / 4.9% | 8.1 / **3.9%** | **10.2** / 4.5% |
-| Precision when answering TriviaQA | | 49% | 60% | 68% | **69%** |
-| TriviaQA score (+1 / 0 / -1) | -0.008 | -0.003 | +0.026 | +0.043 | **+0.058** |
-| HumanEval / MBPP (pass@1) | | 0.6 / 2.0% | 4.9 / 4.6% | 5.5 / 3.8% | 5.5 / 4.4% |
-| Post-training time | 21.0 h | 24.0 h | 21.4 h | 20.2 h | 20.7 h |
+| | Model 1 (rl-curriculum) | Model 2 (rl-abstain) | Model 3 (rl-abstain-v3) | Model 3, short recipe + 2 vote rounds (rl-vote-r2-50-v3) | Model 3 + reading SFT, 1 vote round (rl-vote-read-r1-v3) | **Model 4: new base, same recipe (rl-vote-read-r1-v4)** |
+|---|---:|---:|---:|---:|---:|---:|
+| Parameters, pretraining tokens | 101M, 2.15B | 101M, 2.15B | 84M, 2.94B | 84M, 2.94B | 84M, 2.94B | 84M, 2.88B |
+| GSM8K (test, with the Python tool) | 33.6% | 40.8% | 40.4% | 40.7% | 39.7% | **44.1%** |
+| SVAMP (all 1,000, never trained on) | 51.6% | 55.8% | 55.1% | 57.2% | 56.6% | **59.0%** |
+| TriviaQA with search: correct / wrong | 0.0 / 0.8% | 7.5 / 7.8% | 7.5 / 4.9% | 8.1 / **3.9%** | 10.2 / 4.5% | **12.5** / 6.3% |
+| Precision when answering TriviaQA | | 49% | 60% | 68% | **69%** | 66% |
+| TriviaQA score (+1 / 0 / -1) | -0.008 | -0.003 | +0.026 | +0.043 | +0.058 | **+0.062** |
+| HumanEval / MBPP (pass@1) | | 0.6 / 2.0% | 4.9 / 4.6% | 5.5 / 3.8% | 5.5 / 4.4% | **6.1 / 5.0%** |
+| Post-training time | 21.0 h | 24.0 h | 21.4 h | 20.2 h | 20.7 h | **19.5 h** |
 
 The third model's recipe was shortened (its first math RL dropped, relabelling with the SFT model: 3.9 h less for the
 same results) and then extended with majority-vote distillation: the model samples 8 answers to 16k training
@@ -46,26 +46,30 @@ RL without the vote data by 1.7 GSM8K points. The current model adds a reading S
 demonstrations no earlier stage used, answering where the real search results contain the answer and abstaining
 where they don't. It answers more factual questions correctly at the same precision (TriviaQA 10.2% against 8.1%),
 with math within noise; it's more cautious when handed a paragraph that holds the answer (SQuAD: 11.6% correct,
-83% abstaining).
+83% abstaining). The fourth model runs that recipe unchanged on a new base, pretrained with TinyGSM problems no
+post-training set uses (15% of the data from 60% of the run, 25% in a shorter 20% warmdown), NorMuon and a free value
+residual: 4.4 GSM8K points better (2.3 standard errors), 2.4 on SVAMP, with every post-training stage ahead of the third
+model's, and 1.2 h quicker. Its general text BPB is 0.014 worse, since TinyGSM displaces web text late in pretraining;
+the multiple-choice benchmarks are within a standard error.
 
 The math relies on TinyGSM, 12M grade-school problems with Python solutions written by GPT-3.5, used for SFT after
 10-gram decontamination against GSM8K test and SVAMP. That borrowed data is the biggest single source of the math
 score (GSM8K 1.8% with GSM8K's own solutions and a calculator, 10.9% after TinyGSM SFT, 41% after more TinyGSM and RL).
 
-Training time in the current model (`python budget.py rl-vote-read-r1-v3`):
+Training time in the current model (`python budget.py rl-vote-read-r1-v4`):
 
 | Stage | Run | Time |
 |---|---|---:|
-| Pretraining: 16×640, retrained tokenizer, web/ClimbMix/FineMath/Python mix, task-like data in the last 20% | long-640 | 24.0 h of 24 h |
-| Combined SFT (chat, TinyGSM 12 of 17 shards, SQuAD reading, search demonstrations) | sft-v3 | 14.0 h |
-| Reading SFT: 115k unused search demonstrations, with TinyGSM and chat replay | sft-readpilot-v3 | 1.0 h |
-| Labelling 50k TriviaQA/NQ questions with its own answers (slowed by another job's CPU load) | | 2.5 h |
-| Abstention SFT on those labels, with chat and TinyGSM replay | sft-abstain-read-v3 | 0.9 h |
-| Math RL (GRPO-style, 150 steps, includes periodic evals) | rl-abstain-read-v3 | 1.1 h |
-| Majority vote: 8 samples for each of 16k training questions | | 0.6 h |
-| SFT on the majority-agreeing replies, with QA and chat replay | sft-vote-read-r1-v3 | 0.1 h |
-| Math RL (100 steps) | rl-vote-read-r1-v3 | 0.5 h |
-| Post-training total | | 20.7 h of 24 h |
+| Pretraining: 16×640, retrained tokenizer, web/ClimbMix/FineMath/Python mix, task-like data in the last 20%, TinyGSM shards 13-14 from 60%, NorMuon | long-640-v4 | 24.0 h of 24 h |
+| Combined SFT (chat, TinyGSM 12 of 17 shards, SQuAD reading, search demonstrations) | sft-v4 | 14.3 h |
+| Reading SFT: 115k unused search demonstrations, with TinyGSM and chat replay | sft-readpilot-v4 | 1.1 h |
+| Labelling 50k TriviaQA/NQ questions with its own answers | | 1.5 h |
+| Abstention SFT on those labels, with chat and TinyGSM replay | sft-abstain-read-v4 | 0.7 h |
+| Math RL (GRPO-style, 150 steps, includes periodic evals) | rl-abstain-read-v4 | 0.7 h |
+| Majority vote: 8 samples for each of 16k training questions | | 0.7 h |
+| SFT on the majority-agreeing replies, with QA and chat replay | sft-vote-read-r1-v4 | 0.1 h |
+| Math RL (100 steps) | rl-vote-read-r1-v4 | 0.5 h |
+| Post-training total | | 19.5 h of 24 h |
 
 Development compute isn't in these numbers: about 100 GPU-hours of speedruns, probes and test runs; the first two
 models (69 h, sharing one pretraining run); about 19 h of post-training branches and variants; and roughly 20 h of
@@ -250,7 +254,7 @@ and the final model go to `training_runs/<name>/`.
 The current model, end to end:
 
 ```bash
-# Data: pretraining shards, then the post-training and eval sets (about 7.7 GB) and the search index
+# Data: pretraining shards, then the post-training and eval sets (about 8.1 GB) and the search index
 python download_data.py --all && python download_data.py --model3 && python download_data.py --posttrain
 python search.py --build
 
@@ -263,44 +267,47 @@ python qa.py --demos && python qa.py --reading   # search and reading demonstrat
 python prepare_sft.py --out=midtrain24-src --seq_len=1024 --reading=1 --tinygsm_shards=1 --tinygsm_start=100 \
     --tinygsm_groups=480 --smoltalk_start=5 --smoltalk_groups=150 --gsm8k_repeats=0 --tokenizer=tokenizer/stem32k-v2.json
 python prepare_data.py --from_sft=midtrain24-src --name=midtrain24 --tokenizer=tokenizer/stem32k-v2.json --out=data/tokenized-v2
+python prepare_sft.py --out=tinygsm1314-src --seq_len=1024 --tinygsm_shards=2 --tinygsm_dir=tinygsm-more --smoltalk_groups=0 \
+    --gsm8k_repeats=0 --tokenizer=tokenizer/stem32k-v2.json                     # TinyGSM shards 13-14, in no SFT or RL set
+python prepare_data.py --from_sft=tinygsm1314-src --name=tinygsm1314 --tokenizer=tokenizer/stem32k-v2.json --out=data/tokenized-v2
 
 # 24-hour pretraining
-python train.py --name=long-640 --compile=true --warmup_steps=200 --warmdown_frac=0.4 --beta2=0.95 --lr=1e-3 \
-    --muon_lr=1e-3 --qk_norm=true --activation=relu2 '--accum_schedule=[[0,2],[0.4,4],[0.7,8]]' --sampled_k=2048 \
-    --sampled_until=0.85 --value_residual=true --num_layers=16 --model_dim=640 --num_heads=10 --time_budget_min=1440 \
-    --batch_size=8 --seq_len=1024 '--seq_schedule=[[0,512],[0.8,1024]]' \
-    '--mix={"fineweb-edu":0.3,"climbmix":0.3,"finemath":0.25,"python-edu":0.15,"midtrain24":0}' \
-    '--mix_schedule=[[0.8,{"fineweb-edu":0.195,"climbmix":0.195,"finemath":0.1625,"python-edu":0.0975,"midtrain24":0.35}]]' \
-    --data_dir=../data/tokenized-v2 --tokenizer=tokenizer/stem32k-v2.json --ckpt_every_min=30 --eval_every_min=60 \
-    --count_startup=true
+python train.py --name=long-640-v4 --compile=true --compile_loss=true --warmup_steps=200 --warmdown_frac=0.2 \
+    --beta2=0.95 --lr=1e-3 --muon_lr=1e-3 --normuon_beta2=0.95 --qk_norm=true --activation=relu2 \
+    '--accum_schedule=[[0,2],[0.4,4],[0.7,8]]' --sampled_k=2048 --sampled_until=0.85 --free_value_residual=true \
+    --num_layers=16 --model_dim=640 --num_heads=10 --time_budget_min=1440 --count_startup=true --batch_size=8 \
+    --seq_len=1024 '--seq_schedule=[[0,512],[0.8,1024]]' \
+    '--mix={"fineweb-edu":0.3,"climbmix":0.3,"finemath":0.25,"python-edu":0.15,"midtrain24":0,"tinygsm1314":0}' \
+    '--mix_schedule=[[0.6,{"fineweb-edu":0.255,"climbmix":0.255,"finemath":0.2125,"python-edu":0.1275,"midtrain24":0,"tinygsm1314":0.15}],[0.8,{"fineweb-edu":0.12,"climbmix":0.12,"finemath":0.1,"python-edu":0.06,"midtrain24":0.35,"tinygsm1314":0.25}]]' \
+    --data_dir=../data/tokenized-v2 --tokenizer=tokenizer/stem32k-v2.json --ckpt_every_min=30 --eval_every_min=60
 
-# Post-training
+# Post-training (training_runs/post-v4.sh runs the stages after the combined SFT, restarting any that hang)
 T=--tokenizer=tokenizer/stem32k-v2.json
 python prepare_sft.py --out=sft-v3 --tinygsm_shards=12 --reading=1 --qa=1 --qa_chunks=10 --smoltalk_groups=230 --gsm8k_repeats=0 $T
-python sft.py --name=sft-v3 --init=../training_runs/long-640/final.pt --data_dir=../data/sft-v3
+python sft.py --name=sft-v4 --init=../training_runs/long-640-v4/final.pt --data_dir=../data/sft-v3
 python qa.py --demos && python qa.py --reading_more                               # unused search demonstrations
 python prepare_sft.py --out=sft-readpilot-v3 --messages=reading-pilot --tinygsm_shards=1 --tinygsm_groups=50 \
     --smoltalk_groups=20 --gsm8k_repeats=0 $T
-python sft.py --name=sft-readpilot-v3 --init=../training_runs/sft-v3/final.pt --data_dir=../data/sft-readpilot-v3 \
+python sft.py --name=sft-readpilot-v4 --init=../training_runs/sft-v4/final.pt --data_dir=../data/sft-readpilot-v3 \
     --lr=1e-4 --muon_lr=1e-4 --warmup_steps=30 --eval_every=200 --benchmarks=gsm8k,svamp
-python qa.py --relabel=../training_runs/sft-readpilot-v3/final.pt --out=relabel-readv3
-python prepare_sft.py --out=sft-abstain-read-v3 --qa=1 --qa_demos=relabel-readv3 --tinygsm_shards=1 --tinygsm_groups=100 \
+python qa.py --relabel=../training_runs/sft-readpilot-v4/final.pt --out=relabel-readv4
+python prepare_sft.py --out=sft-abstain-read-v4 --qa=1 --qa_demos=relabel-readv4 --tinygsm_shards=1 --tinygsm_groups=100 \
     --gsm8k_repeats=0 --smoltalk_groups=20 $T
-python sft.py --name=sft-abstain-read-v3 --init=../training_runs/sft-readpilot-v3/final.pt \
-    --data_dir=../data/sft-abstain-read-v3 --lr=1e-4 --muon_lr=1e-4 --warmup_steps=30 --eval_every=200 \
+python sft.py --name=sft-abstain-read-v4 --init=../training_runs/sft-readpilot-v4/final.pt \
+    --data_dir=../data/sft-abstain-read-v4 --lr=1e-4 --muon_lr=1e-4 --warmup_steps=30 --eval_every=200 \
     --benchmarks=gsm8k,svamp,triviaqa,nq
-python rl.py --name=rl-abstain-read-v3 --init=../training_runs/sft-abstain-read-v3/final.pt --problems=32 --steps=150
+python rl.py --name=rl-abstain-read-v4 --init=../training_runs/sft-abstain-read-v4/final.pt --tasks=math --problems=32 --steps=150
 python prepare_sft.py --rl_pool=1                                                  # TinyGSM shard 12 questions
-python selfvote.py ../training_runs/rl-abstain-read-v3/final.pt --out=vote-read-r1 --k=8 --problems=16000
-python prepare_sft.py --out=sft-vote-read-r1-v3 --messages=vote-read-r1 --qa=1 --qa_demos=relabel-readv3 --qa_chunks=2 \
+python selfvote.py ../training_runs/rl-abstain-read-v4/final.pt --out=vote-read-r1-v4 --k=8 --problems=16000
+python prepare_sft.py --out=sft-vote-read-r1-v4 --messages=vote-read-r1-v4 --qa=1 --qa_demos=relabel-readv4 --qa_chunks=2 \
     --smoltalk_groups=5 --gsm8k_repeats=0 $T
-python sft.py --name=sft-vote-read-r1-v3 --init=../training_runs/rl-abstain-read-v3/final.pt \
-    --data_dir=../data/sft-vote-read-r1-v3 --lr=5e-5 --muon_lr=5e-5 --warmup_steps=10 --eval_every=50 --benchmarks=gsm8k,svamp
-python rl.py --name=rl-vote-read-r1-v3 --init=../training_runs/sft-vote-read-r1-v3/final.pt --problems=32 --steps=100
-ln -sfn rl-vote-read-r1-v3 ../training_runs/current                            # training_runs/current: the current model
+python sft.py --name=sft-vote-read-r1-v4 --init=../training_runs/rl-abstain-read-v4/final.pt \
+    --data_dir=../data/sft-vote-read-r1-v4 --lr=5e-5 --muon_lr=5e-5 --warmup_steps=10 --eval_every=50 --benchmarks=gsm8k,svamp
+python rl.py --name=rl-vote-read-r1-v4 --init=../training_runs/sft-vote-read-r1-v4/final.pt --tasks=math --problems=32 --steps=100
+ln -sfn rl-vote-read-r1-v4 ../training_runs/current                            # training_runs/current: the current model
 
 python posteval.py --val_data=sft-v3 ../training_runs/current/final.pt   # the full results table
-python budget.py rl-vote-read-r1-v3                                      # post-training time
+python budget.py rl-vote-read-r1-v4                                      # post-training time
 python chat.py ../training_runs/current/final.pt                         # chat in the terminal
 ```
 
@@ -355,13 +362,15 @@ The original arXiv/PubMed pipeline (EDA notebook, preprocessing, tokenizer, data
 11. ~~**More reading data**~~: a reading SFT on 115k unused search demonstrations (they beat MRQA's) before the rest of
     post-training: TriviaQA 10.2% correct at 69% precision (score +0.058, from +0.043), math within noise, in 20.7 h.
 12. ~~**Last practical ideas**~~: free and dynamic value residual (within noise at 3 hours), mixture-of-experts MLPs
-    (37-46% slower here), bidirectional prompt attention in SFT (worse on a causally pretrained base). rl-vote-read-r1-v3
-    is the final model for the time-limited setting.
+    (37-46% slower here), bidirectional prompt attention in SFT (worse on a causally pretrained base).
 13. ~~**Research questions on RL signal**~~ ([RESEARCH.md](RESEARCH.md#rl-with-verifiable-rewards-math-and-code)):
     token-level credit (teacher log-probs, Monte Carlo values, Gemma-2-9B's fixes), DAPO-style batch use, and a
     self-play bug-fixing game. Each signal checks out on its own terms, none moves math beyond rerun noise: at 84M,
     RL's ceiling is set by the model, not by how much the reward says. A larger model told the answer can rework its
     mistakes (9B: 38% of its never-solved problems vs 11% for fresh tries), the loop to revisit at a larger scale.
+14. ~~**A fourth base**~~: TinyGSM in pretraining (shards no post-training set uses, from 60% of the run, in a 20%
+    warmdown), NorMuon and a free value residual, chosen by 3-hour runs scored after a short SFT. With the third
+    model's post-training unchanged: GSM8K 44.1% (from 39.7%), SVAMP 59.0%, TriviaQA score +0.062, in 19.5 h.
 
 ## System Specs
 

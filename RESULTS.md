@@ -1912,7 +1912,45 @@ tokens at 33.3k tok/s (long-640: 34.0k; NorMuon costs about 1.5%).
 
 (Benchmarks are acc_norm.) As at 3 hours: general BPB 0.014 worse, since TinyGSM displaces a fifth of the last 40%'s
 web tokens, GSM8K-solution BPB 0.064 better, MBPP level, and the multiple-choice benchmarks within a standard error.
-Post-training follows with the third model's recipe, starting with the combined SFT (`sft-v4`, sft-v3's data).
+
+### The fourth model (`rl-vote-read-r1-v4`)
+
+The third model's post-training (README, "The current model, end to end"), unchanged, on long-640-v4; stages after
+the combined SFT run by `training_runs/post-v4.sh`. Every stage scores above the third model's at the same point:
+
+| Stage | Third model: GSM8K / SVAMP | Fourth model: GSM8K / SVAMP |
+|---|---:|---:|
+| Combined SFT (sft-v3 / sft-v4) | 34.7 / 54.0% | **39.5 / 56.5%** |
+| Reading SFT | 31.1 / 53.7% | **36.7 / 56.5%** |
+| Abstention SFT | 34.0 / 54.8% | **37.8 / 56.7%** |
+| Math RL, 150 steps | 38.4 / 57.7% | **41.9 / 59.2%** |
+| Vote SFT and math RL, 100 steps (posteval) | 39.7 / 56.6% | **44.1 / 59.0%** |
+
+The full evaluation (`posteval.py --val_data=sft-v3`), rl-vote-read-r1-v3 against rl-vote-read-r1-v4:
+
+| | v3 | v4 |
+|---|---:|---:|
+| Chat val loss | 1.5958 | **1.5785** |
+| GSM8K / SVAMP | 39.7 / 56.6% | **44.1 / 59.0%** |
+| TriviaQA correct / abstain / wrong (score) | 10.2 / 85.3 / **4.5%** (+0.058) | **12.5** / 81.2 / 6.3% (**+0.062**) |
+| NQ correct / wrong (score) | 1.8 / **2.1%** (**-0.003**) | **2.2** / 3.5% (-0.013) |
+| SQuAD reading correct / wrong | **11.6** / 5.7% | 11.0 / 5.6% |
+| Retrieved reading correct / wrong | 10.5 / **2.4%** | **12.9** / 3.4% |
+| HumanEval / MBPP pass@1 | 5.5 / 4.4% | **6.1 / 5.0%** |
+| HellaSwag / PIQA / ARC-e / ARC-c | 29.1 / 60.5 / 42.9 / 20.6 | 29.0 / 60.1 / 43.1 / 20.1 |
+
+GSM8K is 4.4 points better (2.3 standard errors) and SVAMP 2.4: the 3-hour tests (39-41) predicted the direction, and
+the gain shrinks from about 9 points after the short SFT to 4-5 after full post-training, which trains on 12 TinyGSM
+shards. The model answers more factual questions, rightly and wrongly (TriviaQA precision 66% against 69%), with the
+score level. Post-training took 19.5 h against 20.7 h: the relabel 1.5 h (2.5 h for the third model, slowed then by
+another job's CPU load) and the first RL 0.7 h (1.1 h).
+
+Driver 621.47 (installed on 2026-12-09, during the combined SFT) wedged the SFT's GPU context inside a kernel launch
+four times in two hours (the stack, from `sft.py`'s new USR1 handler, ends in Triton's launcher; the GPU idles while
+the process spins in kernel time, and a fresh process uses the GPU normally), then not again in the 9 h after. Each
+restart resumes from the last checkpoint, whose training time is what budget.py counts, so the lost work isn't charged;
+post-v4.sh checkpoints SFT every 5 minutes, kills a run 5 minutes after its last heartbeat, and watches the labelling
+jobs through an optional heartbeat in `chat.generate` (`HEARTBEAT_FILE`).
 
 ## Target-text validation BPB (`targetval.py`)
 

@@ -11,10 +11,12 @@ Usage: python sft.py --name=sft-704 [--init=../training_runs/long-704/final.pt] 
            --grad_accum=4 --epochs=1 --lr=1e-4 --muon_lr=1e-4 --warmup_steps=30   # the math stage
 """
 from dataclasses import asdict, dataclass
+import faulthandler
 import json
 import math
 import os
 from pathlib import Path
+import signal
 import time
 
 import numpy as np
@@ -93,6 +95,7 @@ def main():
     val_ids, val_mask = np.load(data / "val_ids.npy"), np.load(data / "val_mask.npy")
     seq_len = meta["seq_len"]
 
+    faulthandler.register(signal.SIGUSR1)  # kill -USR1 <pid> prints every thread's Python stack, for diagnosing hangs
     ckpt = torch.load(cfg.init, map_location="cuda")
     model_config = {k: v for k, v in ckpt["model_config"].items() if k != "head_dim"}
     model_config["max_seq_len"] = seq_len  # RoPE tables aren't saved, so they're rebuilt at the new length
@@ -103,6 +106,7 @@ def main():
     model_cfg = TransformerConfig(**model_config)
     model = Transformer(model_cfg).cuda()
     model.load_state_dict(ckpt["model"])
+    del ckpt  # otherwise a second copy of the weights stays on the GPU for the whole run
     print(f"{cfg.name}: {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M parameters from {cfg.init}")
     optimizers = build_optimizers(model, cfg)
     train_model = torch.compile(model) if cfg.compile else model
@@ -123,6 +127,8 @@ def main():
         for (optimizer, _), opt_state in zip(optimizers, state["optimizers"]):
             optimizer.load_state_dict(opt_state)
         start_step, prior_s, initial_val = state["step"], state["train_s"], state["initial_val"]
+        del state  # the checkpoint's model and optimizer tensors would otherwise stay on the GPU (~0.75GB)
+        torch.cuda.empty_cache()
         print(f"Resumed from step {start_step}, {prior_s / 60:.1f} min", flush=True)
     else:
         initial_val = val_loss(model, val_ids, val_mask, cfg.batch_size)

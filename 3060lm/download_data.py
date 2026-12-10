@@ -5,8 +5,8 @@ By default this fetches only the shards the speedruns use (about 3 GB).
 Pass --all for the full set (about 10 GB), which is meant for the long final run.
 Pass --candidates for the shards of the data comparison speedruns (about 1.9 GB): ClimbMix, Cosmopedia v2 and
 python-edu. Pass --model3 for the third model's ClimbMix and python-edu shards (about 1.6 GB more).
-Pass --posttrain for the post-training and evaluation data: smol-smoltalk, GSM8K, SVAMP, TinyGSM shards 0-11, SQuAD,
-TriviaQA, NQ open, HumanEval, MBPP, and the DPR Wikipedia passages for the search tool (about 7.7 GB in all; index them afterwards
+Pass --posttrain for the post-training and evaluation data: smol-smoltalk, GSM8K, SVAMP, TinyGSM shards 0-14, SQuAD,
+TriviaQA, NQ open, HumanEval, MBPP, and the DPR Wikipedia passages for the search tool (about 8.1 GB in all; index them afterwards
 with python search.py --build).
 """
 from pathlib import Path
@@ -47,6 +47,8 @@ POSTTRAIN_FILES = [
     *[("TinyGSM/TinyGSM", f"data/train-{i:05d}-of-00017.parquet", "tinygsm") for i in range(12)],
     # Shard 12, never in SFT: the RL problem pool (rl.py --tasks=math,tinygsm), kept apart from the SFT shards
     ("TinyGSM/TinyGSM", "data/train-00012-of-00017.parquet", "tinygsm-rl"),
+    # Shards 13-14, in no SFT or RL set: the fourth base's pretraining TinyGSM (prepare_sft.py --tinygsm_dir=tinygsm-more)
+    *[("TinyGSM/TinyGSM", f"data/train-{i:05d}-of-00017.parquet", "tinygsm-more") for i in (13, 14)],
     *[("rajpurkar/squad", f"plain_text/{split}-00000-of-00001.parquet", "squad") for split in ["train", "validation"]],
     *[("mandarjoshi/trivia_qa", f"unfiltered.nocontext/{split}-00000-of-00001.parquet", "triviaqa")
       for split in ["train", "validation"]],

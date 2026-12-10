@@ -21,6 +21,7 @@ import ast
 import json
 import math
 import operator
+import os
 from pathlib import Path
 import re
 import sys
@@ -326,7 +327,12 @@ def generate(model, prompts: list[list[int]], max_new_tokens: int, temperature: 
             slots[row] = r
 
     refill(list(range(batch_size)))
+    # A supervisor can watch this file to tell a hung GPU context from slow generation (see training_runs/*.sh)
+    heartbeat, last_beat = os.environ.get("HEARTBEAT_FILE"), 0.0
     while any(slots):
+        if heartbeat and time.time() - last_beat > 30:
+            Path(heartbeat).touch()
+            last_beat = time.time()
         next_ids = _sample(logits, temperature, top_k)
         # Empty slots feed padding at the last cache position, which no sequence reaches, so it's never read
         fed, fed_positions = [PAD] * batch_size, [max_len - 1] * batch_size
