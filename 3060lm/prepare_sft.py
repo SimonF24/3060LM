@@ -141,23 +141,30 @@ def _encode(job):
     global _tokenizer
     if _tokenizer is None:
         _tokenizer = Tokenizer.from_file(str(TOKENIZER))
-    out = []
+    ids, mask, lengths = [], [], []
     for messages in load_conversations(*job):
-        ids, mask = encode_conversation(_tokenizer, messages, SEQ_LEN + 1)
-        out.append((np.array(ids, dtype=np.uint16), np.array(mask, dtype=np.uint8)))  # arrays keep RAM use low
-    return out
+        conv_ids, conv_mask = encode_conversation(_tokenizer, messages, SEQ_LEN + 1)
+        ids += conv_ids
+        mask += conv_mask
+        lengths.append(len(conv_ids))
+    return np.array(ids, dtype=np.uint16), np.array(mask, dtype=np.uint8), np.array(lengths, dtype=np.int32)
 
 
-def encode_all(jobs: list[tuple[str, int]]) -> list[tuple[np.ndarray, np.ndarray]]:
+def encode_all(jobs: list[tuple[str, int]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Every conversation's tokens and loss mask, end to end in two flat arrays, with each conversation's length: one
+    small array pair per conversation cost about twice the tokens' own size in object overhead, which ran a 12-shard
+    TinyGSM build out of memory.
+    """
     # Workers that run TinyGSM's code have their memory capped (pytool.execute sets the time limit)
     capped = [j for j in jobs if j[0].startswith("tinygsm/")]
     other = [j for j in jobs if not j[0].startswith("tinygsm/")]
-    encoded = []
+    parts = []
     for group, init, args in [(capped, limit_memory, (2 << 30,)), (other, None, ())]:
         if group:
             with Pool(6, initializer=init, initargs=args, maxtasksperchild=20) as pool:
-                encoded += [c for batch in pool.imap(_encode, group) for c in batch]
-    return encoded
+                parts += list(pool.imap(_encode, group))
+    return tuple(np.concatenate([p[k] for p in parts]) for k in range(3))
 
 
 def pack(encoded, seed: int) -> tuple[np.ndarray, np.ndarray, dict]:
@@ -165,9 +172,13 @@ def pack(encoded, seed: int) -> tuple[np.ndarray, np.ndarray, dict]:
     Packs conversations into rows with best fit: longest first, each into the row with the least space left that
     still fits it, then pads the end of each row. Training shuffles rows, so the order here doesn't matter.
     """
-    kept = [(ids, mask) for ids, mask in encoded if mask.any()]
+    all_ids, all_mask, all_lengths = encoded
+    starts = np.concatenate([[0], np.cumsum(all_lengths)[:-1]]).astype(np.int64)
+    has_loss = np.add.reduceat(all_mask.astype(np.int64), starts) > 0 if len(starts) else np.zeros(0, bool)
+    has_loss &= all_lengths > 0
+    kept_starts, kept_lengths = starts[has_loss], all_lengths[has_loss].astype(np.int64)
     width = SEQ_LEN + 1
-    order = sorted(np.random.default_rng(seed).permutation(len(kept)), key=lambda i: -len(kept[i][0]))
+    order = sorted(np.random.default_rng(seed).permutation(len(kept_starts)), key=lambda i: -kept_lengths[i])
     # Rows grouped by exact space left, with a bitmask of which groups are non-empty, so the best fit (the
     # smallest space that still fits) is one bit operation instead of a search through every row
     buckets = [[] for _ in range(width + 1)]
@@ -175,7 +186,7 @@ def pack(encoded, seed: int) -> tuple[np.ndarray, np.ndarray, dict]:
     used = []  # tokens used in each row
     placement = []  # (conversation, row, offset)
     for i in order:
-        n = len(kept[i][0])
+        n = int(kept_lengths[i])
         fits = nonempty >> n
         if fits:
             space = n + (fits & -fits).bit_length() - 1
@@ -195,11 +206,11 @@ def pack(encoded, seed: int) -> tuple[np.ndarray, np.ndarray, dict]:
     ids_array = np.full((n_rows, width), PAD, dtype=np.uint16)
     mask_array = np.zeros((n_rows, width), dtype=np.uint8)
     for i, r, offset in placement:
-        ids, mask = kept[i]
-        ids_array[r, offset:offset + len(ids)] = ids
-        mask_array[r, offset:offset + len(mask)] = mask
-    n_tokens = int(sum(len(ids) for ids, _ in kept))
-    stats = {"conversations": len(encoded), "kept": len(kept), "rows": n_rows, "tokens": n_tokens,
+        start, n = kept_starts[i], kept_lengths[i]
+        ids_array[r, offset:offset + n] = all_ids[start:start + n]
+        mask_array[r, offset:offset + n] = all_mask[start:start + n]
+    n_tokens = int(kept_lengths.sum())
+    stats = {"conversations": len(all_lengths), "kept": len(kept_starts), "rows": n_rows, "tokens": n_tokens,
              "assistant_tokens": int(mask_array.sum()), "fill": round(n_tokens / ids_array.size, 3)}
     return ids_array, mask_array, stats
 
