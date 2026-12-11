@@ -1973,6 +1973,28 @@ against 1.579, in 12.8 h against 19.5 h. Math loses 2.8 GSM8K points (about 1.4 
 (2.3): pretraining TinyGSM adds to SFT TinyGSM rather than replacing it, and RL narrows but doesn't close the gap. The
 6.7 h saved would have to buy more than that; the full recipe stays.
 
+**More of the SFT's TinyGSM** (`training_runs/night-t15.sh`): 15 shards (0-11, 13, which the base saw in
+pretraining, and the unused 15-16) instead of 12, 1,698k rows against 1,325k, to spend the 4.5 h the budget had
+left. `prepare_sft.py` now encodes into flat arrays (the per-conversation arrays' overhead ran the 12-shard build out
+of memory; output byte-identical), so the build fits in about 10 GB.
+
+| Stage | 6 shards | 12 shards (current) | 15 shards |
+|---|---:|---:|---:|
+| Combined SFT | 34.7 / 51.9% | 39.5 / 56.5% | **40.3 / 57.4%** |
+| Reading SFT | 31.9 / 51.7% | 36.7 / 56.5% | **37.4 / 57.4%** |
+| Abstention SFT | 32.8 / 52.4% | 37.8 / 56.7% | **38.2 / 57.2%** |
+| Math RL, 150 steps | 38.4 / 55.8% | 41.9 / **59.2%** | **43.6** / 57.0% |
+| Final (posteval) | 41.3 / 53.9% | **44.1 / 59.0%** | 43.4 / 58.0% |
+| Post-training time | 12.8 h | 19.5 h | 24.3 h |
+
+The SFT gain flattens: 6 to 12 shards added 4.8 GSM8K points after the combined SFT, 12 to 15 adds 0.8, and after
+the rest of post-training the 15-shard model is level with the 12-shard one (GSM8K 43.4 against 44.1%, SVAMP 58.0
+against 59.0%, both within a standard error; TriviaQA +0.060, code and multiple choice level). It also ran 0.3 h over
+the 24 h budget: the 18.4 h SFT as estimated, and the labelling and RL stages 0.9 h slower than the fourth model's
+under other sessions' CPU load (relabel 1.75 h against 1.48 h). The fourth model stays; at 84M parameters, more
+TinyGSM in SFT doesn't move the final math score past 12 shards. Driver 621.47 hung the SFT five times in 18 h
+(the same Triton launch), each caught within 5 minutes and resumed from a 5-minute checkpoint.
+
 ## Target-text validation BPB (`targetval.py`)
 
 BPB on text like what the model must produce after post-training, scored beside the general sets for 24 base

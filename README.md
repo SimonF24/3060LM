@@ -372,7 +372,8 @@ The original arXiv/PubMed pipeline (EDA notebook, preprocessing, tokenizer, data
     warmdown), NorMuon and a free value residual, chosen by 3-hour runs scored after a short SFT. With the third
     model's post-training unchanged: GSM8K 44.1% (from 39.7%), SVAMP 59.0%, TriviaQA score +0.062, in 19.5 h.
     Halving the combined SFT's TinyGSM (6 shards) saves 6.7 h but loses 2.8 GSM8K and 5.1 SVAMP points: pretraining
-    TinyGSM adds to SFT TinyGSM rather than replacing it.
+    TinyGSM adds to SFT TinyGSM rather than replacing it; 15 shards (24.3 h, over budget) end level with 12 (GSM8K
+    43.4%), so the SFT's TinyGSM has saturated.
 
 ## System Specs
 
