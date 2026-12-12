@@ -1970,8 +1970,10 @@ through post-training, so the combined SFT with 6 TinyGSM shards instead of 12 (
 
 TriviaQA score +0.067 (12.1% correct, 5.5% wrong) against +0.062, code and multiple choice level, chat val loss 1.544
 against 1.579, in 12.8 h against 19.5 h. Math loses 2.8 GSM8K points (about 1.4 standard errors) and 5.1 on SVAMP
-(2.3): pretraining TinyGSM adds to SFT TinyGSM rather than replacing it, and RL narrows but doesn't close the gap. The
-6.7 h saved would have to buy more than that; the full recipe stays.
+(2.3), and RL narrows but doesn't close the gap. Pretraining TinyGSM replaces part of the SFT's, not all of it: with 6
+shards this base is level with the third model's 12 on GSM8K (34.7% for both after the combined SFT, 41.3 against
+39.7% at the end) but behind on SVAMP (53.9 against 56.6%). The 6.7 h saved would have to buy more than the loss; the
+full recipe stays.
 
 **More of the SFT's TinyGSM** (`training_runs/night-t15.sh`): 15 shards (0-11, 13, which the base saw in
 pretraining, and the unused 15-16) instead of 12, 1,698k rows against 1,325k, to spend the 4.5 h the budget had

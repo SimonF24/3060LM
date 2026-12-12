@@ -13,6 +13,13 @@ Two lists, judged differently, with retrieval in between:
 
 ## Practical
 
+**Closed on 2026-12-11:** the fourth model (rl-vote-read-r1-v4, RESULTS.md) is the final one for the fixed budgets, and
+work moves to the research ideas below. A fifth base with more TinyGSM was considered and not run: the fourth model
+saw about 1.4B TinyGSM tokens (230M in pretraining, 1.2B in SFT), and raising that to about 1.8B with a 15-shard SFT
+left the final score level. Expected gain 0-2 GSM8K points, against a standard error of about 1.9 on a difference, for
+two days of runs. What could reopen it: a 3-hour run with about twice the pretraining TinyGSM that beats 39h's recipe
+by 6 or more GSM8K points after the short SFT (about half of the last such gain survived full post-training).
+
 Measurement items 1-3 of the 2026-11-15 review and the tokenizer and mix steps of the third model are done (22-26 in
 RESULTS.md).
 

@@ -22,7 +22,7 @@ change against it. Every run, including the ones that didn't help, is in [RESULT
 
 ## Results
 
-**The current model is rl-vote-read-r1-v4** (`training_runs/current/final.pt`), an 84M-parameter model. It solves
+**The final model for the 24 + 24 hour setting is rl-vote-read-r1-v4** (`training_runs/current/final.pt`), an 84M-parameter model. It solves
 grade-school math by writing Python that a sandboxed tool runs: GSM8K 44.1%, and 59.0% on SVAMP, which it never trains
 on. For factual questions it searches Wikipedia and is trained to say "I don't know" when unsure: on TriviaQA it
 answers 12.5% correctly and 6.3% wrongly, so it's right 66% of the time it answers. A majority vote over 16 samples
@@ -371,9 +371,10 @@ The original arXiv/PubMed pipeline (EDA notebook, preprocessing, tokenizer, data
 14. ~~**A fourth base**~~: TinyGSM in pretraining (shards no post-training set uses, from 60% of the run, in a 20%
     warmdown), NorMuon and a free value residual, chosen by 3-hour runs scored after a short SFT. With the third
     model's post-training unchanged: GSM8K 44.1% (from 39.7%), SVAMP 59.0%, TriviaQA score +0.062, in 19.5 h.
-    Halving the combined SFT's TinyGSM (6 shards) saves 6.7 h but loses 2.8 GSM8K and 5.1 SVAMP points: pretraining
-    TinyGSM adds to SFT TinyGSM rather than replacing it; 15 shards (24.3 h, over budget) end level with 12 (GSM8K
-    43.4%), so the SFT's TinyGSM has saturated.
+    Halving the combined SFT's TinyGSM (6 shards) saves 6.7 h but loses 2.8 GSM8K and 5.1 SVAMP points, so pretraining
+    TinyGSM replaces only part of the SFT's; 15 shards (24.3 h, over budget) end level with 12 (GSM8K 43.4%).
+    rl-vote-read-r1-v4 is the final model for the time-limited setting; work moves to the research ideas in
+    [RESEARCH.md](RESEARCH.md#research-ideas).
 
 ## System Specs
 
