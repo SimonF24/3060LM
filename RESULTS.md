@@ -1,4 +1,21 @@
-# Speedrun Results
+# Experiment log
+
+The detailed record behind the [README](README.md), which has the summary and the final results. Sections are kept as
+they were written, so "the current model" in an older section means the best model at that time. Configs and metrics for
+each run are in [`results/`](results/README.md). Scripts named under `training_runs/` were local and aren't in the repo.
+
+**Where to look**
+- **The final model:** [its base, post-training and follow-ups](#the-fourth-base-long-640-v4)
+- **Earlier models:** [second](#second-model-sft-v2--rl-v2), [third](#third-model-sft-v3--rl-v3--sft-abstain-v3--rl-abstain-v3), [third with reading SFT](#the-current-recipe-with-the-reading-sft-sft-readpilot-v3----rl-vote-read-r2-50-v3)
+- **Pretraining:** [speedruns](#speedruns), [learning-rate decay and TinyGSM](#warmdown-test-tinygsm-a-gentler-decay-a-shorter-warmdown-37), [when to start TinyGSM](#when-should-tinygsm-start-full-3-hour-runs-two-seeds-40), [NorMuon and value residual](#normuon-and-free-value-residual-on-the-new-recipe-41)
+- **Math:** [TinyGSM pilot](#tinygsm-pilot-sft-tinygsm), [majority vote](#majority-vote-on-math-chatpy---pass_k), [majority-vote distillation](#majority-vote-distillation-selfvotepy--sft-vote50-v3-sft-vote625-v3)
+- **Search and abstention:** [first results](#search-and-abstention-results), [reading data](#reading-sft-pilots-our-search-data-vs-mrqa-sft-readpilot-v3-sft-readmrqa-v3), [what search misses](#research-how-much-qa-is-lost-to-search-query_studypy)
+- **Negative results:** [distillation](#distillation-chain-18), [token-level credit](#research-can-a-teacher-with-privileged-context-assign-token-level-credit-credit_studypy), [self-play](#planted-bug-game-phase-0-the-detective-detect_gamepy-rlpy---tasksmathdetect), [mixture of experts](#mixture-of-experts-throughput-check), [bidirectional prompts](#bidirectional-prompt-attention-in-sft-sft-bidir-v3)
+
+**Terms:** BPB is bits per byte of held-out text, lower is better. Warmdown is the final learning-rate decay. SFT is
+supervised fine-tuning. TinyGSM shards are its 17 data files.
+
+## Speedruns
 
 Each run trains for a fixed **45 minutes** of wall-clock time on the RTX 3060, then reports bits-per-byte
 (BPB) on fixed held-out val text: 2M tokens each of FineWeb-Edu and FineMath-4+, at 512 context.

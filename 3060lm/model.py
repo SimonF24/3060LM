@@ -1,3 +1,7 @@
+"""
+The language model: a decoder-only transformer (RoPE, QK-norm, RMSNorm, ReLU² or SwiGLU MLPs, value residuals), the
+recurrent and mixture-of-experts variants that were tested against it, and the key/value cache for generation.
+"""
 from dataclasses import dataclass, field
 import math
 import torch

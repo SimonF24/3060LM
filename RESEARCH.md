@@ -1,6 +1,11 @@
 # Research Notes
 
-The plan and the ideas behind it. Measured scores are in [RESULTS.md](RESULTS.md). When a backlog item gets run, move its outcome there and remove it here.
+The ideas behind the experiments, and what's left to try. Measured scores are in [RESULTS.md](RESULTS.md), the summary in
+the [README](README.md).
+
+**Status (December 2026):** the fixed-budget model is finished, so the [practical list](#practical) is closed and kept as
+a record of what was tried and why. The [research ideas](#research-ideas) are next, starting with recurrent depth (item
+4). The long-run and post-training plans near the end were written before the first model and are kept for history.
 
 ## Backlog
 
@@ -283,14 +288,14 @@ Multi-token prediction is the cheap version of this and sits with the speedrun i
 
 ## Vision
 
-Later, on model 3's base: a small VLM by the LLaVA recipe. A frozen pretrained encoder (SigLIP-B, about
+Later, on the final base: a small VLM by the LLaVA recipe. A frozen pretrained encoder (SigLIP-B, about
 90M parameters) with its image features computed once and pooled to about 64 tokens per image, a projector trained on
 captions, then visual instruction SFT of projector and LM. Training an encoder from scratch is out of reach on one GPU;
 SmolVLM-256M (a 93M encoder with a 135M LM) shows the size can caption and answer simple visual questions. Expect weak
 OCR and counting. About 6-8 GPU-hours and 30-50 GB of images (ask before downloading). Evals: VQAv2, ScienceQA-IMG,
 ChartQA. The borrowed encoder must be stated plainly, as TinyGSM's generated data is.
 
-## Long-Run Plan
+## Long-Run Plan (written before the first model)
 
 A 24-hour run sees about 30 times the tokens of a speedrun, and speedruns favor whatever learns fastest early on.
 
@@ -310,7 +315,7 @@ per parameter. 12×512 would need more than the 4.17B tokens on disk.
 
 Ready to use: checkpoint and resume, periodic val BPB, and 4.17B tokens in `data/tokenized-full` with the same val sets as the speedruns.
 
-## Post-Training Plan
+## Post-Training Plan (written before the first model)
 
 1. **SFT:** teach the chat format and tool syntax.
 2. **Tools on math:** calculator or restricted Python on GSM8K, the most proven part of the plan.
