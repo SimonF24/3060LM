@@ -10,6 +10,10 @@ writing Python that a sandboxed tool runs. Before post-training, it matches GPT-
 it on ARC-Easy, with a third fewer parameters. For factual questions it searches an offline copy of Wikipedia, and it's
 trained to say "I don't know" rather than guess.
 
+**Try it:** the weights are on Hugging Face at
+[frasersimon/3060LM-84M](https://huggingface.co/frasersimon/3060LM-84M), with an example script that runs the model's
+Python (search needs the Wikipedia index, which the [setup](#setup) below builds).
+
 | | First model | **Final model** |
 |---|---:|---:|
 | GSM8K (test set, 1,319 problems) | 33.6% | **44.1%** |
@@ -184,8 +188,9 @@ including all four models, the speedruns and the failed experiments, but not sep
   math, and more than half of GSM8K is still wrong.
 - **Weak reading.** It answers only about 19% of TriviaQA questions, often abstaining when the answer is in front of it.
 - **Chat is barely evaluated,** only by loss on held-out conversations.
-- **Weights aren't published.** The commands below rebuild the model, but not bit for bit, since runs stop on wall-clock
-  time.
+- **Not exactly reproducible.** The commands below rebuild the model, but not bit for bit, since runs stop on wall-clock
+  time. The [published weights](https://huggingface.co/frasersimon/3060LM-84M) are the ones scored here, for
+  non-commercial use (CC BY-NC 4.0).
 
 ## Experiments
 
