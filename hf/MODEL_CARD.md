@@ -112,7 +112,21 @@ Most of the code was written and run with Claude Code, starting from a hand-writ
 The weights are released under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), for non-commercial use.
 The code files here are MIT, as in the training repo.
 
-The non-commercial license is a cautious choice based on the training data. NVIDIA's original
-[ClimbMix](https://huggingface.co/datasets/nvidia/Nemotron-ClimbMix) is CC BY-NC 4.0, although the copy used here is
-tagged MIT. TinyGSM was generated with GPT-3.5, so OpenAI's terms may also apply. The other datasets have their own
-terms, linked from this page.
+The non-commercial license is a cautious choice based on the training data, whose listed licenses are:
+
+| Training data | Used for | Listed license |
+|---|---|---|
+| [FineWeb-Edu](https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu) | pretraining | ODC-BY |
+| [ClimbMix, reshuffled copy](https://huggingface.co/datasets/karpathy/climbmix-400b-shuffle) | pretraining | MIT, but [NVIDIA's original](https://huggingface.co/datasets/nvidia/Nemotron-ClimbMix) is CC BY-NC 4.0 |
+| [FineMath](https://huggingface.co/datasets/HuggingFaceTB/finemath) | pretraining | ODC-BY |
+| [python-edu](https://huggingface.co/datasets/Avelina/python-edu-cleaned) | pretraining | ODC-BY |
+| [TinyGSM](https://huggingface.co/datasets/TinyGSM/TinyGSM) | pretraining, fine-tuning | MIT; written with GPT-3.5, so OpenAI's terms may also apply |
+| [smol-smoltalk](https://huggingface.co/datasets/HuggingFaceTB/smol-smoltalk) | pretraining, fine-tuning | Apache 2.0 |
+| [SQuAD](https://huggingface.co/datasets/rajpurkar/squad) | pretraining, fine-tuning | CC BY-SA 4.0 |
+| [TriviaQA](https://huggingface.co/datasets/mandarjoshi/trivia_qa) | fine-tuning | unknown |
+| [Natural Questions (open)](https://huggingface.co/datasets/google-research-datasets/nq_open) | fine-tuning | CC BY-SA 3.0 |
+| [Wikipedia passages from DPR](https://github.com/facebookresearch/DPR) | fine-tuning (search results) | CC BY-NC 4.0 (DPR); Wikipedia's text is CC BY-SA |
+| [GSM8K](https://huggingface.co/datasets/openai/gsm8k) | reinforcement learning, fine-tuning | MIT |
+
+Whether dataset licenses carry over to model weights is legally unsettled, and these licenses don't all agree with each
+other. If that matters for your use, check the sources yourself.
