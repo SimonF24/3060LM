@@ -439,6 +439,7 @@ python chat.py ../training_runs/current/final.pt                         # chat 
 │   └── posteval.py       - The full results table for a checkpoint
 └── Experiments: *_study.py, detect_*.py, codegen.py and the rest, each described at the top of its file
 scripts/post_training.sh  - The post-training stages after the combined SFT, restarted if they hang
+hf/                       - Builds the Hugging Face release (transformers model, example, model card) and checks it
 results/                  - Machine-readable records, one JSONL file per kind of run
 ```
 
